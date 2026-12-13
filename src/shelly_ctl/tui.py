@@ -737,8 +737,22 @@ class ShellyTuiApp(App[None]):
     def _start_inspect(self, uuid: str) -> None:
         self._run_inspect_worker(uuid)
 
+    async def _stop_scan_before_gatt(self) -> None:
+        """Stop any active BLE scan before opening a GATT connection on macOS CoreBluetooth."""
+        worker = self._scan_worker
+        if worker is None or worker.state not in {WorkerState.PENDING, WorkerState.RUNNING}:
+            return
+        self._log("Pausing active BLE scan for GATT connection...", event="tui.scan.pause_for_gatt")
+        worker.cancel()
+        try:
+            await worker.wait()
+        except Exception:  # noqa: BLE001 - WorkerCancelled / CancelledError expected on cancel
+            pass
+        self._update_scan_button()
+
     @work(exclusive=True, group="gatt")
     async def _run_inspect_worker(self, uuid: str) -> None:
+        await self._stop_scan_before_gatt()
         self._gatt_busy = True
         self._refresh_detail_pane(sync_controls=False)
         dev = self._devices.get(uuid.upper())
@@ -777,6 +791,7 @@ class ShellyTuiApp(App[None]):
 
     @work(exclusive=True, group="gatt")
     async def _run_sync_time_worker(self, uuid: str) -> None:
+        await self._stop_scan_before_gatt()
         self._gatt_busy = True
         self._refresh_detail_pane(sync_controls=False)
         dev = self._devices.get(uuid.upper())
@@ -829,6 +844,7 @@ class ShellyTuiApp(App[None]):
 
     @work(exclusive=True, group="gatt")
     async def _run_apply_worker(self, uuid: str, updates: dict[str, int]) -> None:
+        await self._stop_scan_before_gatt()
         self._gatt_busy = True
         self._refresh_detail_pane(sync_controls=False)
         dev = self._devices.get(uuid.upper())

@@ -254,9 +254,13 @@ def configure_logging(
     pkg_logger.propagate = False
     pkg_logger.addHandler(handler)
 
-    # Forward Bleak warnings/errors into the same file handler (single open FD, no stderr leak).
+    # Forward Bleak logs into the same file handler (WARNING+ normally, DEBUG at debug level).
+    bleak_level = logging.DEBUG if numeric_level <= logging.DEBUG else logging.WARNING
     bleak_logger = logging.getLogger("bleak")
-    bleak_logger.addHandler(_ForwardingHandler(handler, logging.WARNING))
+    if numeric_level <= logging.DEBUG:
+        bleak_logger.setLevel(logging.DEBUG)
+        bleak_logger.propagate = False
+    bleak_logger.addHandler(_ForwardingHandler(handler, bleak_level))
 
     session = LogSession(
         session_id=sid,
