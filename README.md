@@ -9,6 +9,7 @@ A macOS Python CLI for discovering, monitoring, diagnosing, and configuring **Sh
 - **Clock & Timezone Sync (`sync-time`)**: Sync local system UTC epoch, local timezone UTC offset (minutes), and optional `12h`/`24h` clock format.
 - **Display & Radio Configuration (`set-units`, `config`)**: Toggle °C/°F units, inverted e-paper display, power-saver mode, and the Zigbee 3.0 radio.
 - **Signal & Cadence Monitor (`monitor`)**: Passively track a specific device UUID to inspect packet counts, unique broadcasts, min/avg/max RSSI, and broadcast intervals.
+- **Interactive Terminal UI (`tui`)**: Keyboard- and mouse-driven Textual TUI wrapping passive scanning, GATT inspection, time sync, schema-driven `SBHT-103C` settings toggles, and a live copyable equivalent CLI command bar.
 
 ## Requirements
 
@@ -109,6 +110,20 @@ Passively listen to BTHome v2 broadcasts from a specific CoreBluetooth UUID (pre
 ```bash
 uv run shelly-ctl monitor <COREBLUETOOTH-UUID> --duration 30
 ```
+
+### 8. Interactive Terminal UI (`tui`)
+
+Launch the Textual TUI to scan live, inspect GATT/coin-cell telemetry, toggle `SBHT-103C` settings, and copy the equivalent CLI command:
+
+```bash
+# Auto-start a 60s passive scan in the TUI
+uv run shelly-ctl tui
+
+# Preselect a known device UUID without waiting for a BTHome broadcast
+uv run shelly-ctl tui --uuid <COREBLUETOOTH-UUID> --no-scan
+```
+
+Keybindings: `s` Scan/Stop · `i` Inspect GATT · `t` Sync Time · `a` Apply Settings · `c` Copy CLI command · `q` Quit. (`shelly-ctl tui` requires an interactive TTY; non-TTY invocations exit with code `2`.)
 
 ## GATT Characteristic Reference
 

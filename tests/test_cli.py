@@ -24,7 +24,7 @@ def test_version_and_help() -> None:
 
     help_res = runner.invoke(cli.app, ["--help"])
     assert help_res.exit_code == 0
-    for cmd in ("scan", "inspect", "sync-time", "set-units", "config", "monitor"):
+    for cmd in ("scan", "inspect", "sync-time", "set-units", "config", "monitor", "tui"):
         assert cmd in help_res.stdout
 
 
@@ -398,3 +398,46 @@ def test_ble_error_exits_cleanly_with_code_1(monkeypatch: pytest.MonkeyPatch) ->
     assert res.exit_code == 1
     assert "Bluetooth Error" in res.output
     assert "SEt" in res.output
+
+
+def test_tui_command_non_tty_guard_and_tty_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Non-TTY exits cleanly with code 2 and actionable guidance
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: False)
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
+    non_tty = runner.invoke(cli.app, ["tui"])
+    assert non_tty.exit_code == 2
+    assert "interactive terminal" in non_tty.output
+    assert "--format json" in non_tty.output
+
+    # TTY launches ShellyTuiApp with parsed options
+    from shelly_ctl import tui as tui_mod
+
+    launched: dict[str, Any] = {}
+
+    class FakeTuiApp:
+        def __init__(
+            self,
+            *,
+            initial_uuid: str | None = None,
+            scan_timeout: float = 60.0,
+            autostart_scan: bool = True,
+        ) -> None:
+            launched["initial_uuid"] = initial_uuid
+            launched["scan_timeout"] = scan_timeout
+            launched["autostart_scan"] = autostart_scan
+
+        def run(self) -> None:
+            launched["ran"] = True
+
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: True)
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr(tui_mod, "ShellyTuiApp", FakeTuiApp)
+
+    ok_res = runner.invoke(cli.app, ["tui", "--uuid", "UUID-123", "--timeout", "30", "--no-scan"])
+    assert ok_res.exit_code == 0
+    assert launched == {
+        "initial_uuid": "UUID-123",
+        "scan_timeout": 30.0,
+        "autostart_scan": False,
+        "ran": True,
+    }

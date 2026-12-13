@@ -12,6 +12,7 @@ dependencies = [
     "bthome-ble>=3.27.1",
     "pyyaml>=6.0.4",
     "rich>=15.0.0",
+    "textual>=8.2.8",
     "typer>=0.29.3",
 ]
 

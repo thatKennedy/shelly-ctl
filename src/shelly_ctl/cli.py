@@ -112,6 +112,11 @@ def _stdout_is_tty() -> bool:
     return sys.stdout.isatty()
 
 
+def _stdin_is_tty() -> bool:
+    """Return True when stdin is attached to an interactive terminal."""
+    return sys.stdin.isatty()
+
+
 def _terminal_width() -> int:
     """Return current terminal width, honoring COLUMNS and live terminal size."""
     return shutil.get_terminal_size(fallback=(80, 24)).columns
@@ -636,3 +641,48 @@ def monitor(
 
     console.print()
     console.print(_render_monitor_summary(stats))
+
+
+@app.command()
+def tui(
+    uuid: Annotated[
+        str | None,
+        typer.Option(
+            "--uuid",
+            "-u",
+            help="Optional CoreBluetooth UUID to preselect on startup.",
+        ),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option(
+            "--timeout",
+            "-t",
+            min=1.0,
+            help="Default BLE scan duration in seconds.",
+        ),
+    ] = 60.0,
+    no_scan: Annotated[
+        bool,
+        typer.Option(
+            "--no-scan",
+            help="Open the TUI without auto-starting a BLE scan on launch.",
+        ),
+    ] = False,
+) -> None:
+    """Launch the interactive Textual TUI for discovering and configuring Shelly BLU devices."""
+    if not (_stdout_is_tty() and _stdin_is_tty()):
+        err_console.print(
+            "[bold red]`shelly-ctl tui` requires an interactive terminal (TTY).[/bold red] "
+            "For non-interactive or scripted use, run `shelly-ctl scan --format json`."
+        )
+        raise typer.Exit(code=2)
+
+    from shelly_ctl.tui import ShellyTuiApp
+
+    tui_app = ShellyTuiApp(
+        initial_uuid=uuid,
+        scan_timeout=timeout,
+        autostart_scan=not no_scan,
+    )
+    tui_app.run()
