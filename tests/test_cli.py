@@ -24,7 +24,7 @@ def test_version_and_help() -> None:
 
     help_res = runner.invoke(cli.app, ["--help"])
     assert help_res.exit_code == 0
-    for cmd in ("scan", "inspect", "sync-time", "set-units", "config", "monitor", "tui"):
+    for cmd in ("scan", "inspect", "sync-time", "set-units", "config", "monitor", "tui", "logs"):
         assert cmd in help_res.stdout
 
 
@@ -519,3 +519,55 @@ def test_standalone_tui_script_entrypoint(monkeypatch: pytest.MonkeyPatch) -> No
         "autostart_scan": False,
         "ran": True,
     }
+
+
+def test_cli_file_logging_and_logs_command(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from shelly_ctl.logging_config import shutdown_logging
+
+    log_path = tmp_path / "cli-run.jsonl"
+
+    async def fake_scan(
+        timeout: float = 10.0,
+        *,
+        stop_after: int | None = None,
+        on_update: Any = None,
+    ) -> list[ScannedDevice]:
+        return []
+
+    monkeypatch.setattr(cli, "scan_devices", fake_scan)
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: False)
+
+    try:
+        scan_res = runner.invoke(cli.app, ["--log-file", str(log_path), "scan", "--format", "json"])
+        assert scan_res.exit_code == 0
+        # stdout stays strictly valid JSON
+        assert json.loads(scan_res.stdout)["ok"] is True
+        assert log_path.is_file()
+
+        # Inspect logs in JSON mode (auto non-TTY)
+        logs_json = runner.invoke(cli.app, ["logs", "--log-file", str(log_path)])
+        assert logs_json.exit_code == 0
+        payload = json.loads(logs_json.stdout)
+        assert payload["exists"] is True
+        assert payload["count"] >= 1
+        assert payload["entries"][0]["interface"] == "cli"
+        assert payload["entries"][0]["command"] == "scan"
+        assert payload["entries"][0]["event"] == "session.start"
+
+        # Inspect logs in text mode and --path mode
+        logs_text = runner.invoke(cli.app, ["logs", "--log-file", str(log_path), "--format", "text"])
+        assert logs_text.exit_code == 0
+        assert "session.start" in logs_text.stdout
+
+        path_res = runner.invoke(cli.app, ["logs", "--log-file", str(log_path), "--path"])
+        assert path_res.exit_code == 0
+        assert path_res.stdout.strip() == str(log_path)
+
+        # Invalid --log-level exits with code 2
+        bad_lvl = runner.invoke(cli.app, ["--log-level", "VERBOSE", "scan"])
+        assert bad_lvl.exit_code == 2
+    finally:
+        shutdown_logging()

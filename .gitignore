@@ -12,5 +12,8 @@ build/
 .coverage
 htmlcov/
 
+# Local troubleshooting logs
+.logs/
+
 # macOS
 .DS_Store

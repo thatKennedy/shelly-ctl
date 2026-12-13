@@ -132,6 +132,25 @@ Passively listen to BTHome v2 broadcasts from a specific CoreBluetooth UUID (pre
 uv run shelly-ctl monitor <COREBLUETOOTH-UUID> --duration 30
 ```
 
+### 8. Inspect Troubleshooting Logs (`logs`)
+
+Both `uv run tui` and direct `uv run shelly-ctl ...` commands automatically write structured JSONL logs (with per-session IDs, BLE/GATT events, and full tracebacks) to gitignored `.logs/shelly-ctl.jsonl`:
+
+```bash
+# View recent events (human text in TTY, JSON when piped/captured)
+uv run shelly-ctl logs --tail 50
+
+# Filter to errors or a specific session
+uv run shelly-ctl logs --level ERROR
+uv run shelly-ctl logs --session <SESSION-ID>
+
+# Enable verbose packet-level debug logs for a TUI or CLI session
+uv run tui --log-level debug
+uv run shelly-ctl --log-level debug scan --timeout 60 --first
+```
+
+Pass `--log-file <path>` (or `SHELLY_CTL_LOG_FILE`) to redirect logs, or `--no-log` to disable file logging for a run.
+
 ## GATT Characteristic Reference
 
 All `SBHT-103C` GATT UUIDs, little-endian `struct` formats, scaling factors, and access permissions are defined declaratively in [`src/shelly_ctl/data/sbht_103c.yaml`](src/shelly_ctl/data/sbht_103c.yaml).

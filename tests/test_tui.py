@@ -233,3 +233,42 @@ async def test_tui_handles_ble_errors_gracefully_and_copies_cli() -> None:
         await pilot.press("c")
         await pilot.pause()
         assert copied == [f"shelly-ctl inspect {TEST_UUID}"]
+
+
+async def test_tui_mirrors_activity_and_errors_to_structured_log(tmp_path: Any) -> None:
+    from shelly_ctl.logging_config import configure_logging, read_recent_logs, shutdown_logging
+
+    log_path = tmp_path / "tui-session.jsonl"
+    configure_logging(interface="tui", command="tui", log_file=log_path, level="INFO")
+
+    async def failing_scan(timeout: float = 60.0, *, on_update: Any = None) -> list[ScannedDevice]:
+        raise BleakError("CoreBluetooth unavailable")
+
+    app = ShellyTuiApp(
+        initial_uuid=TEST_UUID,
+        autostart_scan=True,
+        scan_fn=failing_scan,
+    )
+    try:
+        async with app.run_test(size=(90, 28)) as pilot:
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            await pilot.press("c")
+            await pilot.pause()
+    finally:
+        shutdown_logging()
+
+    entries = read_recent_logs(log_path, tail=50)
+    assert all(e["interface"] == "tui" for e in entries)
+    events = [e["event"] for e in entries]
+    assert "session.start" in events
+    assert "tui.preselect" in events
+    assert "tui.ble_error" in events
+    assert "tui.copy_cli" in events
+    assert "session.end" in events
+
+    ble_err = next(e for e in entries if e["event"] == "tui.ble_error")
+    assert ble_err["error"]["type"] == "BleakError"
+    assert "CoreBluetooth unavailable" in ble_err["error"]["message"]
+    assert "BleakError" in ble_err["error"]["traceback"]

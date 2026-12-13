@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 from enum import Enum
+import json
+import logging
+from pathlib import Path
 import shutil
 import sys
 import time
@@ -27,6 +30,15 @@ from shelly_ctl.gatt import (
     load_characteristics,
     sync_device_time,
     write_settings,
+)
+from shelly_ctl.logging_config import (
+    LOG_ENV_FILE,
+    LOG_ENV_LEVEL,
+    configure_logging,
+    log_event,
+    normalize_log_level,
+    read_recent_logs,
+    resolve_log_path,
 )
 from shelly_ctl.output import (
     ScanFormat,
@@ -57,6 +69,7 @@ app = typer.Typer(
 
 console = Console()
 err_console = Console(stderr=True)
+logger = logging.getLogger(__name__)
 
 
 class ClockFormatOption(str, Enum):
@@ -64,6 +77,14 @@ class ClockFormatOption(str, Enum):
 
     H12 = "12h"
     H24 = "24h"
+
+
+class LogsFormatOption(str, Enum):
+    """Output formats for `shelly-ctl logs`."""
+
+    AUTO = "auto"
+    TEXT = "text"
+    JSON = "json"
 
 
 def _version_callback(value: bool) -> None:
@@ -85,19 +106,67 @@ def main(
             help="Show version and exit.",
         ),
     ] = False,
+    log_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--log-file",
+            envvar=LOG_ENV_FILE,
+            help="Path to structured JSONL troubleshooting log (defaults to .logs/shelly-ctl.jsonl).",
+        ),
+    ] = None,
+    log_level: Annotated[
+        str | None,
+        typer.Option(
+            "--log-level",
+            envvar=LOG_ENV_LEVEL,
+            help="File logging level: DEBUG, INFO, WARNING, or ERROR.",
+        ),
+    ] = None,
+    no_log: Annotated[
+        bool,
+        typer.Option(
+            "--no-log",
+            help="Disable writing troubleshooting logs for this run.",
+        ),
+    ] = False,
 ) -> None:
     """Discover, diagnose, and configure Shelly BLU devices from macOS."""
-    if ctx.invoked_subcommand is not None:
-        return
+    if log_level is not None:
+        try:
+            normalize_log_level(log_level)
+        except ValueError as exc:
+            err_console.print(f"[bold red]{exc}[/bold red]")
+            raise typer.Exit(code=2) from exc
 
-    if _stdout_is_tty() and _stdin_is_tty():
-        from shelly_ctl.tui import launch_tui
+    ctx.obj = {
+        "log_file": log_file,
+        "log_level": log_level,
+        "no_log": no_log,
+    }
 
-        launch_tui(is_tty=True)
-        return
+    if ctx.invoked_subcommand is None:
+        if _stdout_is_tty() and _stdin_is_tty():
+            from shelly_ctl.tui import launch_tui
 
-    typer.echo(ctx.get_help())
-    raise typer.Exit(code=0)
+            launch_tui(
+                is_tty=True,
+                log_file=log_file,
+                log_level=log_level,
+                no_log=no_log,
+            )
+            return
+
+        typer.echo(ctx.get_help())
+        raise typer.Exit(code=0)
+
+    if ctx.invoked_subcommand not in {"tui", "logs"}:
+        configure_logging(
+            interface="cli",
+            command=ctx.invoked_subcommand,
+            log_file=log_file,
+            level=log_level,
+            enabled=not no_log,
+        )
 
 
 def _prompt_setup_mode(uuid: str, *, skip_prompt: bool) -> None:
@@ -155,6 +224,15 @@ def _handle_ble_error(
         )
     else:
         hints.append("Ensure the Shelly BLU device is powered on and within BLE range.")
+
+    log_event(
+        logger,
+        logging.ERROR,
+        "cli.ble_error",
+        f"Bluetooth error during {command or 'cli'}: {exc}",
+        data={"gatt": gatt, "command": command or "cli", "error_type": type(exc).__name__},
+        exc=exc,
+    )
 
     if json_output:
         sys.stderr.write(serialize_error_json(exc, command=command or "cli", hints=hints) + "\n")
@@ -657,6 +735,7 @@ def monitor(
 
 @app.command()
 def tui(
+    ctx: typer.Context,
     uuid: Annotated[
         str | None,
         typer.Option(
@@ -681,8 +760,34 @@ def tui(
             help="Open the TUI without auto-starting a BLE scan on launch.",
         ),
     ] = False,
+    log_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--log-file",
+            help="Override troubleshooting log file path.",
+        ),
+    ] = None,
+    log_level: Annotated[
+        str | None,
+        typer.Option(
+            "--log-level",
+            help="File logging level: DEBUG, INFO, WARNING, or ERROR.",
+        ),
+    ] = None,
+    no_log: Annotated[
+        bool,
+        typer.Option(
+            "--no-log",
+            help="Disable writing troubleshooting logs for this run.",
+        ),
+    ] = False,
 ) -> None:
     """Launch the interactive Textual TUI for discovering and configuring Shelly BLU devices."""
+    parent_cfg = ctx.obj if isinstance(ctx.obj, dict) else {}
+    effective_log_file = log_file or parent_cfg.get("log_file")
+    effective_log_level = log_level or parent_cfg.get("log_level")
+    effective_no_log = no_log or bool(parent_cfg.get("no_log", False))
+
     from shelly_ctl.tui import launch_tui
 
     launch_tui(
@@ -690,4 +795,103 @@ def tui(
         timeout=timeout,
         no_scan=no_scan,
         is_tty=_stdout_is_tty() and _stdin_is_tty(),
+        log_file=effective_log_file,
+        log_level=effective_log_level,
+        no_log=effective_no_log,
     )
+
+
+@app.command()
+def logs(
+    ctx: typer.Context,
+    tail: Annotated[
+        int,
+        typer.Option("--tail", "-n", min=1, help="Maximum number of recent log entries to show."),
+    ] = 50,
+    session: Annotated[
+        str | None,
+        typer.Option("--session", "-s", help="Filter entries by session ID (or prefix)."),
+    ] = None,
+    level: Annotated[
+        str | None,
+        typer.Option("--level", "-l", help="Minimum log level: DEBUG, INFO, WARNING, or ERROR."),
+    ] = None,
+    output_format: Annotated[
+        LogsFormatOption,
+        typer.Option(
+            "--format",
+            "-f",
+            case_sensitive=False,
+            help="Output format: auto (TTY text, non-TTY json), text, or json.",
+        ),
+    ] = LogsFormatOption.AUTO,
+    show_path: Annotated[
+        bool,
+        typer.Option("--path", help="Print the resolved troubleshooting log file path and exit."),
+    ] = False,
+    log_file: Annotated[
+        Path | None,
+        typer.Option("--log-file", help="Path to JSONL troubleshooting log file to inspect."),
+    ] = None,
+) -> None:
+    """Inspect recent structured troubleshooting logs from CLI and TUI sessions."""
+    parent_cfg = ctx.obj if isinstance(ctx.obj, dict) else {}
+    target_path = resolve_log_path(log_file or parent_cfg.get("log_file"))
+
+    if show_path:
+        sys.stdout.write(f"{target_path}\n")
+        sys.stdout.flush()
+        return
+
+    if level is not None:
+        try:
+            normalize_log_level(level)
+        except ValueError as exc:
+            err_console.print(f"[bold red]{exc}[/bold red]")
+            raise typer.Exit(code=2) from exc
+
+    effective_format = (
+        LogsFormatOption.TEXT
+        if output_format is LogsFormatOption.AUTO and _stdout_is_tty()
+        else (LogsFormatOption.JSON if output_format is LogsFormatOption.AUTO else output_format)
+    )
+
+    entries = read_recent_logs(target_path, tail=tail, session_id=session, level=level)
+
+    if effective_format is LogsFormatOption.JSON:
+        payload = {
+            "log_path": str(target_path),
+            "exists": target_path.is_file(),
+            "count": len(entries),
+            "entries": entries,
+        }
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        sys.stdout.flush()
+        return
+
+    if not target_path.is_file():
+        err_console.print(f"[yellow]No log file found yet at {target_path}.[/yellow]")
+        return
+
+    if not entries:
+        err_console.print(f"[yellow]No matching log entries in {target_path}.[/yellow]")
+        return
+
+    for entry in entries:
+        ts = str(entry.get("ts", ""))
+        lvl = str(entry.get("level", "INFO"))
+        sid = str(entry.get("session_id", ""))
+        iface = str(entry.get("interface", ""))
+        event = str(entry.get("event", ""))
+        msg = str(entry.get("message", ""))
+        line = Text()
+        line.append(f"{ts} ", style="dim")
+        lvl_style = "bold red" if lvl in {"ERROR", "CRITICAL"} else ("yellow" if lvl == "WARNING" else "cyan")
+        line.append(f"{lvl:<7s} ", style=lvl_style)
+        line.append(f"[{sid}:{iface}] ", style="dim")
+        line.append(f"{event}: ", style="bold")
+        line.append(msg)
+        console.print(line)
+        err = entry.get("error")
+        if isinstance(err, dict) and err.get("traceback"):
+            console.print(Text(str(err["traceback"]).rstrip(), style="red"))

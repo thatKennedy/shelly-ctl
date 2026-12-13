@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
+import logging
+from pathlib import Path
 import sys
 from typing import Annotated, Any
 
@@ -29,8 +31,19 @@ from shelly_ctl.gatt import (
     sync_device_time,
     write_settings,
 )
+from shelly_ctl.logging_config import (
+    LOG_ENV_FILE,
+    LOG_ENV_LEVEL,
+    configure_logging,
+    get_current_session,
+    log_event,
+    normalize_log_level,
+    shutdown_logging,
+)
 from shelly_ctl.output import fmt_float
 from shelly_ctl.scanner import BTHomeReading, ScannedDevice, scan_devices
+
+logger = logging.getLogger(__name__)
 
 
 def build_cli_command(
@@ -355,6 +368,13 @@ class ShellyTuiApp(App[None]):
         table = self.query_one("#devices-table", DataTable)
         table.add_columns("Name", "Temp", "RH", "Bat", "RSSI", "Pkts")
 
+        session = get_current_session()
+        if session is not None and session.enabled and session.path is not None:
+            ts = datetime.now().strftime("%H:%M:%S")
+            self.query_one("#activity-log", RichLog).write(
+                f"[dim]{ts} Log: {session.path} (session {session.session_id})[/dim]"
+            )
+
         if self._initial_uuid:
             seeded = ScannedDevice(
                 uuid=self._initial_uuid,
@@ -366,7 +386,11 @@ class ShellyTuiApp(App[None]):
             self._devices[key] = seeded
             self._selected_key = key
             self._refresh_device_table()
-            self._log(f"Preselected device [cyan]{seeded.uuid}[/cyan].")
+            self._log(
+                f"Preselected device [cyan]{seeded.uuid}[/cyan].",
+                event="tui.preselect",
+                data={"uuid": seeded.uuid},
+            )
 
         self._refresh_detail_pane()
         self._refresh_cli_bar()
@@ -374,9 +398,22 @@ class ShellyTuiApp(App[None]):
         if self._autostart_scan:
             self.action_toggle_scan()
 
-    def _log(self, message: str) -> None:
+    def _log(
+        self,
+        message: str,
+        *,
+        event: str = "tui.activity",
+        level: int = logging.INFO,
+        data: dict[str, Any] | None = None,
+        exc: BaseException | None = None,
+    ) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
         self.query_one("#activity-log", RichLog).write(f"[dim]{ts}[/dim] {message}")
+        try:
+            plain = Text.from_markup(message).plain
+        except Exception:  # noqa: BLE001 - fall back to raw message if markup is malformed
+            plain = message
+        log_event(logger, level, event, plain, data=data, exc=exc)
 
     def _set_status(self, text: str) -> None:
         self.query_one("#status-bar", Static).update(f"Status: {text}")
@@ -579,18 +616,35 @@ class ShellyTuiApp(App[None]):
     def action_copy_cli(self) -> None:
         cmd = self.current_cli_command
         self.copy_to_clipboard(cmd)
-        self._log(f"Copied CLI command: [green]{cmd}[/green]")
+        self._log(
+            f"Copied CLI command: [green]{cmd}[/green]",
+            event="tui.copy_cli",
+            data={"command": cmd},
+        )
 
     def action_toggle_scan(self) -> None:
         if self._is_scanning() and self._scan_worker is not None:
             self._scan_worker.cancel()
-            self._log("Stopping active BLE scan...")
+            self._log("Stopping active BLE scan...", event="tui.scan.stop")
             self._set_status("Idle (scan stopped)")
             self._update_scan_button()
             return
 
         self._scan_worker = self._run_scan_worker()
         self._update_scan_button()
+
+    @on(Worker.StateChanged)
+    def _on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        if event.state is WorkerState.ERROR and event.worker.error is not None:
+            exc = event.worker.error
+            self._log(
+                f"[bold red]Unexpected worker error ({type(exc).__name__}):[/bold red] {exc}",
+                event="tui.worker_error",
+                level=logging.ERROR,
+                data={"worker": event.worker.name, "group": event.worker.group},
+                exc=exc,
+            )
+            self._set_status("Worker error")
 
     @work(exclusive=True, group="scan")
     async def _run_scan_worker(self) -> None:
@@ -635,9 +689,16 @@ class ShellyTuiApp(App[None]):
             self._update_scan_button()
 
     def _log_ble_error(self, action: str, exc: Exception, *, gatt: bool) -> None:
-        self._log(f"[bold red]{action} failed ({type(exc).__name__}):[/bold red] {exc}")
+        self._log(
+            f"[bold red]{action} failed ({type(exc).__name__}):[/bold red] {exc}",
+            event="tui.ble_error",
+            level=logging.ERROR,
+            data={"action": action, "gatt": gatt, "error_type": type(exc).__name__},
+            exc=exc,
+        )
         for hint in _ble_error_hints(gatt=gatt):
-            self._log(f"  [dim]- {hint}[/dim]")
+            ts = datetime.now().strftime("%H:%M:%S")
+            self.query_one("#activity-log", RichLog).write(f"[dim]{ts}[/dim]   [dim]- {hint}[/dim]")
 
     def action_inspect_selected(self) -> None:
         dev = self.selected_device
@@ -777,8 +838,18 @@ def launch_tui(
     timeout: float = 60.0,
     no_scan: bool = False,
     is_tty: bool | None = None,
+    log_file: Path | str | None = None,
+    log_level: str | None = None,
+    no_log: bool = False,
 ) -> None:
-    """Validate interactive TTY and launch the Textual TUI."""
+    """Validate interactive TTY, configure logging, and launch the Textual TUI."""
+    if log_level is not None:
+        try:
+            normalize_log_level(log_level)
+        except ValueError as exc:
+            Console(stderr=True).print(f"[bold red]{exc}[/bold red]")
+            raise typer.Exit(code=2) from exc
+
     interactive = _is_interactive_tty() if is_tty is None else is_tty
     if not interactive:
         Console(stderr=True).print(
@@ -787,12 +858,27 @@ def launch_tui(
         )
         raise typer.Exit(code=2)
 
+    configure_logging(
+        interface="tui",
+        command="tui",
+        log_file=log_file,
+        level=log_level,
+        enabled=not no_log,
+        metadata={
+            "initial_uuid": uuid,
+            "scan_timeout": timeout,
+            "autostart_scan": not no_scan,
+        },
+    )
     tui_app = ShellyTuiApp(
         initial_uuid=uuid,
         scan_timeout=timeout,
         autostart_scan=not no_scan,
     )
-    tui_app.run()
+    try:
+        tui_app.run()
+    finally:
+        shutdown_logging()
 
 
 tui_cli = typer.Typer(
@@ -828,9 +914,39 @@ def _tui_entry(
             help="Open the TUI without auto-starting a BLE scan on launch.",
         ),
     ] = False,
+    log_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--log-file",
+            envvar=LOG_ENV_FILE,
+            help="Path to structured JSONL troubleshooting log (defaults to .logs/shelly-ctl.jsonl).",
+        ),
+    ] = None,
+    log_level: Annotated[
+        str | None,
+        typer.Option(
+            "--log-level",
+            envvar=LOG_ENV_LEVEL,
+            help="File logging level: DEBUG, INFO, WARNING, or ERROR.",
+        ),
+    ] = None,
+    no_log: Annotated[
+        bool,
+        typer.Option(
+            "--no-log",
+            help="Disable writing troubleshooting logs for this run.",
+        ),
+    ] = False,
 ) -> None:
     """Launch the interactive Textual TUI for discovering and configuring Shelly BLU devices."""
-    launch_tui(uuid=uuid, timeout=timeout, no_scan=no_scan)
+    launch_tui(
+        uuid=uuid,
+        timeout=timeout,
+        no_scan=no_scan,
+        log_file=log_file,
+        log_level=log_level,
+        no_log=no_log,
+    )
 
 
 def main() -> None:

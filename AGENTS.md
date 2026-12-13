@@ -9,9 +9,10 @@ The project uses a `src/` layout managed by `uv`:
 - `src/shelly_ctl/data/sbht_103c.yaml` — Declarative GATT characteristic registry for `SBHT-103C` (UUIDs, integer types, little-endian `struct` formats, read/write permissions, scaling factors, enum labels). Loaded via `importlib.resources` so it works identically in editable installs and built wheels.
 - `src/shelly_ctl/gatt.py` — Loads the YAML registry into frozen `CharacteristicSpec` dataclasses, implements validated little-endian `struct` encoders/decoders and value formatters, and provides async `BleakClient` read/write helpers (`inspect_device`, `sync_device_time`, `write_settings`).
 - `src/shelly_ctl/scanner.py` — Passive BLE scanner for BTHome v2 (`0xFCD2` / `0000fcd2-0000-1000-8000-00805f9b34fb`) advertisements decoded with `bthome-ble` + `habluetooth.BluetoothServiceInfoBleak`, plus RSSI and packet-cadence statistics computation (`scan_devices`, `monitor_device`, `compute_monitor_stats`). Supports `stop_after`, `on_update` hooks, and PyObjC-safe type coercion for CoreBluetooth.
+- `src/shelly_ctl/logging_config.py` — Rotating structured JSONL file logger (`configure_logging`, `log_event`, `read_recent_logs`, `resolve_log_path`) shared by CLI, TUI, `scanner.py`, and `gatt.py`, writing to gitignored `.logs/shelly-ctl.jsonl` with zero `stdout`/`stderr` leakage.
 - `src/shelly_ctl/output.py` — TTY- and width-aware format resolution (`ScanFormat`), non-truncating Rich table/card renderers, and machine-readable serializers (`json` versioned envelope, streaming `jsonl`, `tsv`, `uuids`, and structured JSON errors).
 - `src/shelly_ctl/tui.py` — Interactive Textual TUI (`ShellyTuiApp`, `SetupModeModal`, `build_cli_command`, plus standalone `tui = "shelly_ctl.tui:main"` console script) calling `scanner.py` and `gatt.py` in-process with dependency-injected async hooks for headless `Pilot` testing.
-- `src/shelly_ctl/cli.py` — Typer CLI application (`shelly-ctl = "shelly_ctl.cli:app"`) that launches the TUI when run with no arguments in an interactive TTY (and prints help in non-TTY), plus Rich/JSON subcommands for `scan`, `inspect`, `sync-time`, `set-units`, `config`, `monitor`, and `tui`.
+- `src/shelly_ctl/cli.py` — Typer CLI application (`shelly-ctl = "shelly_ctl.cli:app"`) that launches the TUI when run with no arguments in an interactive TTY (and prints help in non-TTY), plus Rich/JSON subcommands for `scan`, `inspect`, `sync-time`, `set-units`, `config`, `monitor`, `tui`, and `logs`.
 - `tests/` — Unit tests covering GATT codecs, YAML schema integrity, BTHome v2 decoding, monitor statistics, mocked async `BleakClient`/`BleakScanner` flows, and Typer CLI invocation.
 
 ## `uv` Workflow Commands
@@ -40,6 +41,7 @@ uv run shelly-ctl set-units <COREBLUETOOTH-UUID> c
 uv run shelly-ctl config <COREBLUETOOTH-UUID> --no-invert --power-saver --zigbee
 uv run shelly-ctl monitor <COREBLUETOOTH-UUID> --duration 30
 uv run shelly-ctl tui --timeout 60
+uv run shelly-ctl logs --tail 50
 
 # Run the test suite
 uv run pytest
@@ -69,6 +71,14 @@ Rules:
 - Never hardcode GATT UUIDs in Python modules—define them in `src/shelly_ctl/data/sbht_103c.yaml` and access via `load_characteristics()` / `get_characteristic()`.
 - Validate integer type, bit-width bounds, enum membership, and `writable` flags **before** opening a BLE connection.
 - Writes to read-only characteristics (`battery_cell_1`, `battery_cell_2`) must always raise `PermissionError`.
+
+## Troubleshooting Logs
+
+Every CLI command (`uv run shelly-ctl ...`) and TUI session (`uv run tui`) writes rotating, immediately-flushed JSONL records to **`.logs/shelly-ctl.jsonl`** (gitignored, inside the workspace so agents can read it directly without sandbox escalation).
+
+- Inspect directly via `.logs/shelly-ctl.jsonl` or `uv run shelly-ctl logs --tail 50` (auto-emits JSON when non-TTY; supports `--session <id>`, `--level ERROR`, `--path`, `--format json|text`).
+- Increase verbosity with `--log-level debug` (or `SHELLY_CTL_LOG_LEVEL=DEBUG`), redirect with `--log-file <path>` (`SHELLY_CTL_LOG_FILE`), or disable with `--no-log`.
+- File logging is skipped automatically during `pytest` (`PYTEST_CURRENT_TEST`) unless a `log_file` is explicitly passed.
 
 ## Testing Expectations
 

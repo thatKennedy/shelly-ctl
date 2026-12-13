@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import logging
 import time
 from typing import Any
 
@@ -15,6 +16,10 @@ from bleak.backends.scanner import AdvertisementData
 from bthome_ble import BTHomeBluetoothDeviceData
 from bthome_ble.parser import EncryptionScheme
 from habluetooth import BluetoothServiceInfoBleak
+
+from shelly_ctl.logging_config import log_event
+
+logger = logging.getLogger(__name__)
 
 BTHOME_SERVICE_UUID = "0000fcd2-0000-1000-8000-00805f9b34fb"
 BTHOME_SHORT_UUID = "fcd2"
@@ -261,12 +266,37 @@ async def scan_devices(
 
     discovered: dict[str, ScannedDevice] = {}
     stop_event = asyncio.Event()
+    started = time.monotonic()
+    interrupted = False
+
+    log_event(
+        logger,
+        logging.INFO,
+        "scan.start",
+        f"Starting passive BTHome scan (timeout={timeout}s, stop_after={stop_after})",
+        data={"timeout_s": timeout, "stop_after": stop_after},
+    )
 
     def _on_detection(device: BLEDevice, advertisement_data: AdvertisementData) -> None:
         if stop_event.is_set():
             return
 
-        reading = decode_bthome_advertisement(device, advertisement_data)
+        try:
+            reading = decode_bthome_advertisement(device, advertisement_data)
+        except Exception as exc:  # noqa: BLE001 - capture CoreBluetooth/PyObjC decode failures
+            log_event(
+                logger,
+                logging.ERROR,
+                "bthome.decode_error",
+                f"Failed to decode BLE advertisement from {getattr(device, 'address', 'unknown')}",
+                data={
+                    "address": str(getattr(device, "address", "")),
+                    "name": str(getattr(device, "name", "")),
+                },
+                exc=exc,
+            )
+            return
+
         if reading is None:
             return
 
@@ -288,6 +318,23 @@ async def scan_devices(
                 packet_count=1,
             )
             discovered[key] = scanned
+            log_event(
+                logger,
+                logging.INFO,
+                "bthome.discovered",
+                f"Discovered {scanned.name} ({scanned.uuid}, {scanned.rssi} dBm)",
+                data={
+                    "uuid": scanned.uuid,
+                    "name": scanned.name,
+                    "rssi": scanned.rssi,
+                    "temperature_c": scanned.temperature,
+                    "humidity_pct": scanned.humidity,
+                    "illuminance_lx": scanned.illuminance,
+                    "battery_pct": scanned.battery,
+                    "packet_id": scanned.packet_id,
+                    "encrypted": scanned.encrypted,
+                },
+            )
         else:
             event = "updated"
             existing.rssi = reading.rssi
@@ -307,6 +354,19 @@ async def scan_devices(
                 existing.packet_id = reading.packet_id
             existing.encrypted = existing.encrypted or reading.encrypted
             scanned = existing
+            log_event(
+                logger,
+                logging.DEBUG,
+                "bthome.updated",
+                f"Updated {scanned.name} ({scanned.uuid}, pkt #{scanned.packet_count})",
+                data={
+                    "uuid": scanned.uuid,
+                    "rssi": reading.rssi,
+                    "packet_id": reading.packet_id,
+                    "packet_count": scanned.packet_count,
+                    "raw_hex": reading.raw_service_data.hex(),
+                },
+            )
 
         if on_update is not None:
             on_update(event, scanned, reading)
@@ -322,9 +382,32 @@ async def scan_devices(
                 except asyncio.TimeoutError:
                     pass
     except (asyncio.CancelledError, KeyboardInterrupt):
-        pass
+        interrupted = True
+    except Exception as exc:
+        log_event(
+            logger,
+            logging.ERROR,
+            "scan.error",
+            f"Passive scan failed: {exc}",
+            data={"timeout_s": timeout, "discovered_so_far": len(discovered)},
+            exc=exc,
+        )
+        raise
 
-    return sorted(discovered.values(), key=lambda d: d.rssi, reverse=True)
+    results = sorted(discovered.values(), key=lambda d: d.rssi, reverse=True)
+    log_event(
+        logger,
+        logging.INFO,
+        "scan.end",
+        f"Passive scan finished ({len(results)} device(s))",
+        data={
+            "device_count": len(results),
+            "elapsed_s": round(max(0.0, time.monotonic() - started), 3),
+            "interrupted": interrupted,
+            "stopped_early": stop_after is not None and len(results) >= stop_after,
+        },
+    )
+    return results
 
 
 async def monitor_device(
@@ -341,14 +424,48 @@ async def monitor_device(
     target = uuid.strip().upper()
     readings: list[BTHomeReading] = []
     started = time.monotonic()
+    interrupted = False
+
+    log_event(
+        logger,
+        logging.INFO,
+        "monitor.start",
+        f"Monitoring BTHome advertisements from {uuid} ({duration}s)",
+        data={"uuid": uuid, "duration_s": duration},
+    )
 
     def _on_detection(device: BLEDevice, advertisement_data: AdvertisementData) -> None:
         if str(device.address).strip().upper() != target:
             return
-        reading = decode_bthome_advertisement(device, advertisement_data)
+        try:
+            reading = decode_bthome_advertisement(device, advertisement_data)
+        except Exception as exc:  # noqa: BLE001 - capture CoreBluetooth/PyObjC decode failures
+            log_event(
+                logger,
+                logging.ERROR,
+                "bthome.decode_error",
+                f"Failed to decode monitored advertisement from {uuid}",
+                data={"uuid": uuid},
+                exc=exc,
+            )
+            return
         if reading is None:
             return
         readings.append(reading)
+        log_event(
+            logger,
+            logging.DEBUG,
+            "monitor.packet",
+            f"Received packet #{len(readings)} from {uuid}",
+            data={
+                "uuid": uuid,
+                "rssi": reading.rssi,
+                "packet_id": reading.packet_id,
+                "temperature_c": reading.temperature,
+                "humidity_pct": reading.humidity,
+                "battery_pct": reading.battery,
+            },
+        )
         if on_packet is not None:
             on_packet(reading)
 
@@ -356,7 +473,32 @@ async def monitor_device(
         async with scanner_factory(detection_callback=_on_detection):
             await asyncio.sleep(duration)
     except (asyncio.CancelledError, KeyboardInterrupt):
-        pass
+        interrupted = True
+    except Exception as exc:
+        log_event(
+            logger,
+            logging.ERROR,
+            "monitor.error",
+            f"Monitor failed for {uuid}: {exc}",
+            data={"uuid": uuid, "packets_so_far": len(readings)},
+            exc=exc,
+        )
+        raise
 
     elapsed = max(0.0, time.monotonic() - started)
-    return compute_monitor_stats(uuid=uuid, readings=readings, duration=elapsed)
+    stats = compute_monitor_stats(uuid=uuid, readings=readings, duration=elapsed)
+    log_event(
+        logger,
+        logging.INFO,
+        "monitor.end",
+        f"Monitor finished for {uuid} ({stats.packet_count} packet(s))",
+        data={
+            "uuid": uuid,
+            "elapsed_s": round(elapsed, 3),
+            "packet_count": stats.packet_count,
+            "unique_packet_count": stats.unique_packet_count,
+            "rssi_avg": stats.rssi_avg,
+            "interrupted": interrupted,
+        },
+    )
+    return stats

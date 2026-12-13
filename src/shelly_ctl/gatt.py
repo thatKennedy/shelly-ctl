@@ -7,11 +7,16 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from importlib import resources
+import logging
 import struct
 from typing import Any
 
 from bleak import BleakClient
 import yaml
+
+from shelly_ctl.logging_config import log_event
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "sbht_103c"
 
@@ -255,14 +260,53 @@ async def inspect_device(
     values: dict[str, int] = {}
     errors: dict[str, str] = {}
 
-    async with client_factory(uuid, timeout=timeout) as client:
-        for key, spec in specs.items():
-            try:
-                raw = await client.read_gatt_char(spec.uuid)
-                values[key] = decode_value(spec, raw)
-            except Exception as exc:  # noqa: BLE001 - capture per-characteristic read failures
-                errors[key] = str(exc)
+    log_event(
+        logger,
+        logging.INFO,
+        "gatt.inspect.start",
+        f"Connecting via GATT to inspect {uuid}",
+        data={"uuid": uuid, "timeout_s": timeout, "model": model},
+    )
 
+    try:
+        async with client_factory(uuid, timeout=timeout) as client:
+            for key, spec in specs.items():
+                try:
+                    raw = await client.read_gatt_char(spec.uuid)
+                    values[key] = decode_value(spec, raw)
+                except Exception as exc:  # noqa: BLE001 - capture per-characteristic read failures
+                    errors[key] = str(exc)
+                    log_event(
+                        logger,
+                        logging.WARNING,
+                        "gatt.read_error",
+                        f"Failed reading GATT characteristic '{key}' on {uuid}: {exc}",
+                        data={"uuid": uuid, "key": key, "char_uuid": spec.uuid, "error": str(exc)},
+                    )
+    except Exception as exc:
+        log_event(
+            logger,
+            logging.ERROR,
+            "gatt.inspect.error",
+            f"GATT inspect failed for {uuid}: {exc}",
+            data={"uuid": uuid, "timeout_s": timeout, "model": model},
+            exc=exc,
+        )
+        raise
+
+    log_event(
+        logger,
+        logging.INFO,
+        "gatt.inspect.complete",
+        f"Completed GATT inspect for {uuid} ({len(values)} read, {len(errors)} error(s))",
+        data={
+            "uuid": uuid,
+            "read_count": len(values),
+            "error_count": len(errors),
+            "values": values,
+            "errors": errors,
+        },
+    )
     return InspectResult(uuid=uuid, values=values, errors=errors)
 
 
@@ -287,12 +331,46 @@ async def write_settings(
         payload = encode_value(spec, value)
         prepared.append((spec, int(value), payload))
 
-    written: dict[str, int] = {}
-    async with client_factory(uuid, timeout=timeout) as client:
-        for spec, value, payload in prepared:
-            await client.write_gatt_char(spec.uuid, payload, response=True)
-            written[spec.key] = value
+    log_event(
+        logger,
+        logging.INFO,
+        "gatt.write.start",
+        f"Writing {len(prepared)} GATT setting(s) to {uuid}",
+        data={
+            "uuid": uuid,
+            "timeout_s": timeout,
+            "model": model,
+            "updates": {
+                spec.key: {"value": value, "hex": payload.hex()}
+                for spec, value, payload in prepared
+            },
+        },
+    )
 
+    written: dict[str, int] = {}
+    try:
+        async with client_factory(uuid, timeout=timeout) as client:
+            for spec, value, payload in prepared:
+                await client.write_gatt_char(spec.uuid, payload, response=True)
+                written[spec.key] = value
+    except Exception as exc:
+        log_event(
+            logger,
+            logging.ERROR,
+            "gatt.write.error",
+            f"GATT write failed for {uuid}: {exc}",
+            data={"uuid": uuid, "timeout_s": timeout, "keys": [spec.key for spec, _, _ in prepared]},
+            exc=exc,
+        )
+        raise
+
+    log_event(
+        logger,
+        logging.INFO,
+        "gatt.write.complete",
+        f"Completed GATT write on {uuid} ({len(written)} setting(s))",
+        data={"uuid": uuid, "written": written},
+    )
     return written
 
 
