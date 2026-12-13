@@ -86,6 +86,39 @@ def test_decode_bthome_v2_unencrypted_payload() -> None:
     assert reading.illuminance == pytest.approx(312.50)
 
 
+def test_decode_bthome_coerces_pyobjc_style_subclasses() -> None:
+    """macOS CoreBluetooth surfaces PyObjC str/int subclasses rejected by Cython habluetooth."""
+
+    class _StrSubclass(str):
+        pass
+
+    class _IntSubclass(int):
+        pass
+
+    payload = _make_bthome_v2_payload(packet_id=7, battery=92, temp_centi=2140)
+    device = BLEDevice(_StrSubclass("AA-BB-CC"), _StrSubclass("SBHT-103C"), None)
+    adv = AdvertisementData(
+        local_name=_StrSubclass("SBHT-103C"),
+        manufacturer_data={_IntSubclass(0x0BA9): bytearray(b"\x01\x02")},
+        service_data={_StrSubclass(BTHOME_SERVICE_UUID): bytearray(payload)},
+        service_uuids=[_StrSubclass(BTHOME_SERVICE_UUID)],
+        tx_power=_IntSubclass(-10),
+        rssi=_IntSubclass(-63),
+        platform_data=(),
+    )
+
+    reading = decode_bthome_advertisement(device, adv, timestamp=25.0)
+    assert reading is not None
+    assert type(reading.uuid) is str
+    assert type(reading.name) is str
+    assert type(reading.rssi) is int
+    assert reading.uuid == "AA-BB-CC"
+    assert reading.name == "SBHT-103C"
+    assert reading.rssi == -63
+    assert reading.battery == 92
+    assert reading.temperature == pytest.approx(21.40)
+
+
 def test_decode_bthome_accepts_short_fcd2_key() -> None:
     payload = _make_bthome_v2_payload(packet_id=1, battery=88, temp_centi=1950)
     device, adv = _make_ble_pair(

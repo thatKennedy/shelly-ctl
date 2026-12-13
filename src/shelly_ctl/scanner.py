@@ -78,7 +78,7 @@ def _normalize_service_data(service_data: dict[str, bytes]) -> dict[str, bytes]:
     """Normalize service data UUID keys so both short 'fcd2' and full 128-bit UUIDs match."""
     normalized: dict[str, bytes] = {}
     for key, val in service_data.items():
-        lower = key.lower()
+        lower = str(key).lower()
         if lower in {BTHOME_SHORT_UUID, f"0x{BTHOME_SHORT_UUID}"}:
             normalized[BTHOME_SERVICE_UUID] = bytes(val)
         else:
@@ -117,24 +117,33 @@ def decode_bthome_advertisement(
     now_mono = time.monotonic() if timestamp is None else timestamp
     now_utc = datetime.now(timezone.utc) if seen_at is None else seen_at
 
-    display_name = advertisement_data.local_name or device.name or "Unknown BTHome"
-    service_uuids = [u.lower() for u in (advertisement_data.service_uuids or [])]
+    # Coerce to exact built-in Python types: macOS CoreBluetooth (PyObjC) can surface
+    # str/int subclasses (e.g. objc.pyobjc_unicode) that Cython-compiled habluetooth rejects.
+    display_name = str(advertisement_data.local_name or device.name or "Unknown BTHome")
+    address = str(device.address)
+    rssi = int(advertisement_data.rssi)
+    tx_power = int(advertisement_data.tx_power) if advertisement_data.tx_power is not None else None
+    manufacturer_data = {
+        int(company_id): bytes(payload)
+        for company_id, payload in (advertisement_data.manufacturer_data or {}).items()
+    }
+    service_uuids = [str(u).lower() for u in (advertisement_data.service_uuids or [])]
     if BTHOME_SERVICE_UUID not in service_uuids:
         service_uuids.append(BTHOME_SERVICE_UUID)
 
     service_info = BluetoothServiceInfoBleak(
         name=display_name,
-        address=device.address,
-        rssi=advertisement_data.rssi,
-        manufacturer_data=advertisement_data.manufacturer_data or {},
+        address=address,
+        rssi=rssi,
+        manufacturer_data=manufacturer_data,
         service_data=service_data,
         service_uuids=service_uuids,
         source="local",
         device=device,
         advertisement=advertisement_data,
         connectable=False,
-        time=now_mono,
-        tx_power=advertisement_data.tx_power,
+        time=float(now_mono),
+        tx_power=tx_power,
     )
 
     parser = BTHomeBluetoothDeviceData()
@@ -156,9 +165,9 @@ def decode_bthome_advertisement(
         packet_id = int(parser.packet_id)
 
     return BTHomeReading(
-        uuid=device.address,
+        uuid=address,
         name=display_name,
-        rssi=advertisement_data.rssi,
+        rssi=rssi,
         timestamp=now_mono,
         seen_at=now_utc,
         temperature=temperature,
@@ -309,7 +318,7 @@ async def monitor_device(
     started = time.monotonic()
 
     def _on_detection(device: BLEDevice, advertisement_data: AdvertisementData) -> None:
-        if device.address.strip().upper() != target:
+        if str(device.address).strip().upper() != target:
             return
         reading = decode_bthome_advertisement(device, advertisement_data)
         if reading is None:
