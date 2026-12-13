@@ -23,6 +23,7 @@ import typer
 
 from shelly_ctl import __version__
 from shelly_ctl.gatt import (
+    DEFAULT_GATT_TIMEOUT,
     compute_time_sync_payload,
     format_value,
     get_characteristic,
@@ -177,7 +178,9 @@ def _prompt_setup_mode(uuid: str, *, skip_prompt: bool) -> None:
         Panel(
             "Press the button on the Shelly BLU device [bold]once[/bold] to enter "
             "[bold cyan]Setup Mode[/bold cyan] (e-paper displays [bold]SEt[/bold], "
-            "connectable for ~3 minutes).\n"
+            "connectable for ~3 minutes, wakes every ~30s).\n"
+            "Tip: You can press the button right before or right after confirming so macOS "
+            "catches the immediate wake burst.\n"
             f"Target UUID: [bold]{uuid}[/bold]",
             title="Connectable Setup Mode Required",
             border_style="yellow",
@@ -491,7 +494,7 @@ def inspect(
     timeout: Annotated[
         float,
         typer.Option("--timeout", "-t", min=1.0, help="GATT connection timeout in seconds."),
-    ] = 15.0,
+    ] = DEFAULT_GATT_TIMEOUT,
 ) -> None:
     """Connect via GATT and display all current settings and coin-cell voltages."""
     _prompt_setup_mode(uuid, skip_prompt=yes)
@@ -554,7 +557,7 @@ def sync_time(
     timeout: Annotated[
         float,
         typer.Option("--timeout", "-t", min=1.0, help="GATT connection timeout in seconds."),
-    ] = 15.0,
+    ] = DEFAULT_GATT_TIMEOUT,
 ) -> None:
     """Sync local UTC epoch, timezone offset, and optional clock format to the device."""
     fmt_raw: int | None = None
@@ -601,7 +604,7 @@ def set_units(
     timeout: Annotated[
         float,
         typer.Option("--timeout", "-t", min=1.0, help="GATT connection timeout in seconds."),
-    ] = 15.0,
+    ] = DEFAULT_GATT_TIMEOUT,
 ) -> None:
     """Set temperature display unit ('c' = Celsius, 'f' = Fahrenheit)."""
     normalized = unit.strip().lower()
@@ -652,7 +655,7 @@ def config(
     timeout: Annotated[
         float,
         typer.Option("--timeout", "-t", min=1.0, help="GATT connection timeout in seconds."),
-    ] = 15.0,
+    ] = DEFAULT_GATT_TIMEOUT,
 ) -> None:
     """Write display and radio boolean configuration flags to the device."""
     updates: dict[str, int] = {}

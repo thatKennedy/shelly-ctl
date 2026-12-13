@@ -254,3 +254,23 @@ async def test_sync_device_time_and_write_settings() -> None:
     with pytest.raises(PermissionError, match="read-only"):
         await write_settings("1111-2222", {"battery_cell_2": 300}, client_factory=factory)
     assert len(created) == 1
+
+
+async def test_gatt_forwards_cached_ble_device_when_provided() -> None:
+    from bleak.backends.device import BLEDevice
+
+    seen_targets: list[Any] = []
+    cached = BLEDevice("CACHED-UUID", "SBHT-103C", ("peripheral", "manager"))
+
+    def factory(target: Any, *, timeout: float = 65.0) -> FakeBleakClient:
+        seen_targets.append(target)
+        addr = target.address if isinstance(target, BLEDevice) else str(target)
+        return FakeBleakClient(addr, timeout=timeout, store={EXPECTED_UUIDS["temp_units"]: b"\x00"})
+
+    await inspect_device("CACHED-UUID", ble_device=cached, client_factory=factory)
+    await write_settings("CACHED-UUID", {"invert_display": 1}, ble_device=cached, client_factory=factory)
+    await sync_device_time("CACHED-UUID", ble_device=cached, client_factory=factory)
+    await write_settings("STRING-UUID", {"invert_display": 0}, client_factory=factory)
+
+    assert seen_targets[:3] == [cached, cached, cached]
+    assert seen_targets[3] == "STRING-UUID"

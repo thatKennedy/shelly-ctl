@@ -40,6 +40,7 @@ class BTHomeReading:
     battery: int | None = None
     packet_id: int | None = None
     encrypted: bool = False
+    connectable: bool | None = None
     raw_service_data: bytes = b""
 
 
@@ -56,8 +57,10 @@ class ScannedDevice:
     battery: int | None = None
     packet_id: int | None = None
     encrypted: bool = False
+    connectable: bool | None = None
     last_seen: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     packet_count: int = 1
+    ble_device: BLEDevice | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,24 @@ def _normalize_service_data(service_data: dict[str, bytes]) -> dict[str, bytes]:
         else:
             normalized[lower] = bytes(val)
     return normalized
+
+
+def _extract_is_connectable(advertisement_data: AdvertisementData) -> bool | None:
+    """Extract CoreBluetooth's kCBAdvDataIsConnectable flag when available."""
+    platform_data = getattr(advertisement_data, "platform_data", None)
+    if not isinstance(platform_data, tuple) or len(platform_data) < 2:
+        return None
+    adv_dict = platform_data[1]
+    if not hasattr(adv_dict, "get"):
+        return None
+    for key in ("kCBAdvDataIsConnectable", "kCBAdvertisementDataIsConnectable"):
+        raw = adv_dict.get(key)
+        if raw is not None:
+            try:
+                return bool(int(raw))
+            except (TypeError, ValueError):
+                return bool(raw)
+    return None
 
 
 def _extract_numeric(
@@ -136,6 +157,8 @@ def decode_bthome_advertisement(
     if BTHOME_SERVICE_UUID not in service_uuids:
         service_uuids.append(BTHOME_SERVICE_UUID)
 
+    connectable = _extract_is_connectable(advertisement_data)
+
     service_info = BluetoothServiceInfoBleak(
         name=display_name,
         address=address,
@@ -146,7 +169,7 @@ def decode_bthome_advertisement(
         source="local",
         device=device,
         advertisement=advertisement_data,
-        connectable=False,
+        connectable=bool(connectable),
         time=float(now_mono),
         tx_power=tx_power,
     )
@@ -181,6 +204,7 @@ def decode_bthome_advertisement(
         battery=battery,
         packet_id=packet_id,
         encrypted=encrypted,
+        connectable=connectable,
         raw_service_data=service_data[BTHOME_SERVICE_UUID],
     )
 
@@ -314,8 +338,10 @@ async def scan_devices(
                 battery=reading.battery,
                 packet_id=reading.packet_id,
                 encrypted=reading.encrypted,
+                connectable=reading.connectable,
                 last_seen=reading.seen_at,
                 packet_count=1,
+                ble_device=device,
             )
             discovered[key] = scanned
             log_event(
@@ -333,6 +359,7 @@ async def scan_devices(
                     "battery_pct": scanned.battery,
                     "packet_id": scanned.packet_id,
                     "encrypted": scanned.encrypted,
+                    "connectable": scanned.connectable,
                 },
             )
         else:
@@ -340,6 +367,9 @@ async def scan_devices(
             existing.rssi = reading.rssi
             existing.last_seen = reading.seen_at
             existing.packet_count += 1
+            existing.ble_device = device
+            if reading.connectable is not None:
+                existing.connectable = reading.connectable
             if reading.name and reading.name != "Unknown BTHome":
                 existing.name = reading.name
             if reading.temperature is not None:
@@ -364,6 +394,7 @@ async def scan_devices(
                     "rssi": reading.rssi,
                     "packet_id": reading.packet_id,
                     "packet_count": scanned.packet_count,
+                    "connectable": scanned.connectable,
                     "raw_hex": reading.raw_service_data.hex(),
                 },
             )

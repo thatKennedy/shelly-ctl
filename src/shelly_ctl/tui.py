@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
+import inspect as pyinspect
 import logging
 from pathlib import Path
 import sys
 from typing import Annotated, Any
 
+from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from rich.console import Console
 from rich.text import Text
@@ -23,6 +25,7 @@ from textual.worker import Worker, WorkerState
 import typer
 
 from shelly_ctl.gatt import (
+    DEFAULT_GATT_TIMEOUT,
     CharacteristicSpec,
     InspectResult,
     format_value,
@@ -84,6 +87,24 @@ def build_cli_command(
     return f"shelly-ctl inspect {uuid}"
 
 
+def _call_gatt_fn(
+    fn: Callable[..., Awaitable[Any]],
+    *args: Any,
+    ble_device: BLEDevice | None = None,
+) -> Awaitable[Any]:
+    """Pass cached BLEDevice when supported by `fn`, preserving compatibility with test fakes."""
+    if ble_device is not None:
+        try:
+            params = pyinspect.signature(fn).parameters
+            if "ble_device" in params or any(
+                p.kind is pyinspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
+                return fn(*args, ble_device=ble_device)
+        except (TypeError, ValueError):
+            pass
+    return fn(*args)
+
+
 def _ble_error_hints(*, gatt: bool) -> list[str]:
     hints = [
         "Verify Bluetooth is enabled and your terminal has Bluetooth permission "
@@ -142,8 +163,10 @@ class SetupModeModal(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         lines = [
-            "Press the physical button on the Shelly BLU device [bold]once[/bold] to enter "
-            "[bold cyan]Setup Mode[/bold cyan] (e-paper displays [bold]SEt[/bold], connectable ~3 min).",
+            "Press the physical button on the Shelly BLU device [bold]once[/bold] so the e-paper "
+            "displays [bold cyan]SEt[/bold cyan] (connectable ~3 min; wakes every ~30s).",
+            "Tip: Click [bold]Connect[/bold] first (or right after pressing the button) so macOS "
+            "catches the immediate wake burst.",
             "",
             f"Action: [bold]{self._action_label}[/bold]",
             f"Target: [cyan]{self._uuid}[/cyan]",
@@ -499,6 +522,8 @@ class ShellyTuiApp(App[None]):
                 parts.append(f"Lux: {fmt_float(dev.illuminance, ' lx', 1)}")
             parts.append(f"Bat: {f'{dev.battery}%' if dev.battery is not None else '—'}")
             parts.append(f"RSSI: {dev.rssi} dBm")
+            if dev.connectable is not None:
+                parts.append(f"Connectable: {'Yes' if dev.connectable else 'No'}")
             pkt_part = f"Pkts: {dev.packet_count}"
             if dev.packet_id is not None:
                 pkt_part += f" (id={dev.packet_id})"
@@ -716,11 +741,15 @@ class ShellyTuiApp(App[None]):
     async def _run_inspect_worker(self, uuid: str) -> None:
         self._gatt_busy = True
         self._refresh_detail_pane(sync_controls=False)
-        self._set_status(f"Connecting to {uuid} (Inspect)...")
+        dev = self._devices.get(uuid.upper())
+        ble_dev = dev.ble_device if dev is not None else None
+        self._set_status(
+            f"Armed for GATT inspect on {uuid} (waiting for SEt burst, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
+        )
         self._log(f"Inspecting GATT state on [cyan]{uuid}[/cyan]...")
         succeeded = False
         try:
-            result = await self._inspect_fn(uuid)
+            result = await _call_gatt_fn(self._inspect_fn, uuid, ble_device=ble_dev)
             self._inspected[uuid.upper()] = result
             succeeded = True
             self._log(
@@ -750,10 +779,14 @@ class ShellyTuiApp(App[None]):
     async def _run_sync_time_worker(self, uuid: str) -> None:
         self._gatt_busy = True
         self._refresh_detail_pane(sync_controls=False)
-        self._set_status(f"Syncing time to {uuid}...")
+        dev = self._devices.get(uuid.upper())
+        ble_dev = dev.ble_device if dev is not None else None
+        self._set_status(
+            f"Armed for GATT time sync on {uuid} (waiting for SEt burst, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
+        )
         self._log(f"Syncing local time to [cyan]{uuid}[/cyan]...")
         try:
-            written = await self._sync_time_fn(uuid)
+            written = await _call_gatt_fn(self._sync_time_fn, uuid, ble_device=ble_dev)
             existing = self._inspected.get(uuid.upper())
             if existing is not None:
                 merged = dict(existing.values)
@@ -798,11 +831,15 @@ class ShellyTuiApp(App[None]):
     async def _run_apply_worker(self, uuid: str, updates: dict[str, int]) -> None:
         self._gatt_busy = True
         self._refresh_detail_pane(sync_controls=False)
-        self._set_status(f"Writing {len(updates)} setting(s) to {uuid}...")
+        dev = self._devices.get(uuid.upper())
+        ble_dev = dev.ble_device if dev is not None else None
+        self._set_status(
+            f"Armed for GATT write on {uuid} (waiting for SEt burst, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
+        )
         self._log(f"Writing settings to [cyan]{uuid}[/cyan]...")
         succeeded = False
         try:
-            written = await self._write_settings_fn(uuid, updates)
+            written = await _call_gatt_fn(self._write_settings_fn, uuid, updates, ble_device=ble_dev)
             existing = self._inspected.get(uuid.upper())
             merged = dict(existing.values) if existing is not None else {}
             merged.update(written)

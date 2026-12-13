@@ -70,6 +70,7 @@ def scanned_device_to_dict(dev: ScannedDevice) -> dict[str, Any]:
         "packet_id": dev.packet_id,
         "packet_count": dev.packet_count,
         "encrypted": dev.encrypted,
+        "connectable": dev.connectable,
         "last_seen_utc": _utc_isoformat(dev.last_seen),
     }
 
@@ -114,6 +115,7 @@ def serialize_scan_event_jsonl(
         "packet_id": reading.packet_id,
         "packet_count": dev.packet_count,
         "encrypted": reading.encrypted,
+        "connectable": reading.connectable,
         "seen_at_utc": _utc_isoformat(reading.seen_at),
     }
     return json.dumps(payload, separators=(",", ":"))

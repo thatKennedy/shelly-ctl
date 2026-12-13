@@ -367,3 +367,44 @@ async def test_scan_devices_returns_partial_results_on_interrupt() -> None:
     devices = await scan_devices(timeout=30.0, scanner_factory=factory)
     assert len(devices) == 1
     assert devices[0].uuid == "PARTIAL-UUID"
+    assert devices[0].ble_device is not None
+    assert devices[0].ble_device.address == "PARTIAL-UUID"
+
+
+def test_decode_extracts_corebluetooth_connectable_flag() -> None:
+    class _FakeNSDictionary:
+        """Minimal PyObjC NSDictionary stand-in (has .get() but is not a Python dict)."""
+
+        def __init__(self, data: dict[str, Any]) -> None:
+            self._data = data
+
+        def get(self, key: str, default: Any = None) -> Any:
+            return self._data.get(key, default)
+
+    payload = _make_bthome_v2_payload(packet_id=10, battery=100, temp_centi=2200)
+    dev = BLEDevice("CONN-UUID", "SBHT-103C", None)
+    adv_conn = AdvertisementData(
+        local_name="SBHT-103C",
+        manufacturer_data={},
+        service_data={BTHOME_SERVICE_UUID: payload},
+        service_uuids=[BTHOME_SERVICE_UUID],
+        tx_power=None,
+        rssi=-55,
+        platform_data=(object(), _FakeNSDictionary({"kCBAdvDataIsConnectable": 1}), -55),
+    )
+    reading_yes = decode_bthome_advertisement(dev, adv_conn, timestamp=1.0)
+    assert reading_yes is not None
+    assert reading_yes.connectable is True
+
+    adv_non = AdvertisementData(
+        local_name="SBHT-103C",
+        manufacturer_data={},
+        service_data={BTHOME_SERVICE_UUID: payload},
+        service_uuids=[BTHOME_SERVICE_UUID],
+        tx_power=None,
+        rssi=-55,
+        platform_data=(object(), {"kCBAdvDataIsConnectable": 0}, -55),
+    )
+    reading_no = decode_bthome_advertisement(dev, adv_non, timestamp=2.0)
+    assert reading_no is not None
+    assert reading_no.connectable is False

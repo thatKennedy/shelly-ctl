@@ -9,9 +9,12 @@ from functools import lru_cache
 from importlib import resources
 import logging
 import struct
+import sys
+import time
 from typing import Any
 
 from bleak import BleakClient
+from bleak.backends.device import BLEDevice
 import yaml
 
 from shelly_ctl.logging_config import log_event
@@ -19,6 +22,7 @@ from shelly_ctl.logging_config import log_event
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "sbht_103c"
+DEFAULT_GATT_TIMEOUT = 65.0
 
 _TYPE_BOUNDS: dict[str, tuple[int, int]] = {
     "uint8": (0, 255),
@@ -248,11 +252,64 @@ async def write_characteristic(
     return payload
 
 
+async def _retrieve_corebluetooth_device(uuid: str) -> BLEDevice | None:
+    """Retrieve a known macOS CoreBluetooth peripheral handle directly without scanning."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        from Foundation import NSArray, NSUUID
+        from bleak.backends.corebluetooth.CentralManagerDelegate import CentralManagerDelegate
+
+        ns_uuid = NSUUID.alloc().initWithUUIDString_(uuid)
+        if ns_uuid is None:
+            return None
+
+        manager = CentralManagerDelegate()
+        await manager.wait_until_ready()
+        peripherals = manager.central_manager.retrievePeripheralsWithIdentifiers_(
+            NSArray.arrayWithObject_(ns_uuid)
+        )
+        if not peripherals:
+            return None
+        peripheral = peripherals[0]
+        return BLEDevice(
+            str(peripheral.identifier().UUIDString()),
+            str(peripheral.name() or ""),
+            (peripheral, manager),
+        )
+    except Exception as exc:  # noqa: BLE001 - fall back to Bleak's default UUID lookup
+        log_event(
+            logger,
+            logging.DEBUG,
+            "gatt.retrieve_fallback",
+            f"CoreBluetooth peripheral retrieval unavailable for {uuid}: {exc}",
+            data={"uuid": uuid, "error_type": type(exc).__name__},
+        )
+        return None
+
+
+async def _resolve_client_target(
+    uuid: str,
+    *,
+    ble_device: BLEDevice | None,
+    client_factory: Callable[..., Any],
+) -> tuple[Any, str]:
+    """Choose the fastest BLE target handle (cached BLEDevice, CoreBluetooth retrieve, or UUID)."""
+    if ble_device is not None:
+        return ble_device, "cached_ble_device"
+    if client_factory is BleakClient and sys.platform == "darwin":
+        retrieved = await _retrieve_corebluetooth_device(uuid)
+        if retrieved is not None:
+            return retrieved, "corebluetooth_retrieve"
+    return uuid, "uuid_scan"
+
+
 async def inspect_device(
     uuid: str,
     *,
-    timeout: float = 15.0,
+    timeout: float = DEFAULT_GATT_TIMEOUT,
     model: str = DEFAULT_MODEL,
+    ble_device: BLEDevice | None = None,
     client_factory: Callable[..., Any] = BleakClient,
 ) -> InspectResult:
     """Connect to a device in setup mode and read all registered GATT characteristics."""
@@ -260,16 +317,32 @@ async def inspect_device(
     values: dict[str, int] = {}
     errors: dict[str, str] = {}
 
+    target, strategy = await _resolve_client_target(
+        uuid, ble_device=ble_device, client_factory=client_factory
+    )
+    started = time.monotonic()
+
     log_event(
         logger,
         logging.INFO,
         "gatt.inspect.start",
-        f"Connecting via GATT to inspect {uuid}",
-        data={"uuid": uuid, "timeout_s": timeout, "model": model},
+        f"Connecting via GATT to inspect {uuid} (strategy={strategy})",
+        data={"uuid": uuid, "timeout_s": timeout, "model": model, "strategy": strategy},
     )
 
     try:
-        async with client_factory(uuid, timeout=timeout) as client:
+        async with client_factory(target, timeout=timeout) as client:
+            log_event(
+                logger,
+                logging.INFO,
+                "gatt.connect.ok",
+                f"Connected to {uuid} for inspect in {time.monotonic() - started:.2f}s",
+                data={
+                    "uuid": uuid,
+                    "strategy": strategy,
+                    "connect_elapsed_s": round(max(0.0, time.monotonic() - started), 3),
+                },
+            )
             for key, spec in specs.items():
                 try:
                     raw = await client.read_gatt_char(spec.uuid)
@@ -289,7 +362,13 @@ async def inspect_device(
             logging.ERROR,
             "gatt.inspect.error",
             f"GATT inspect failed for {uuid}: {exc}",
-            data={"uuid": uuid, "timeout_s": timeout, "model": model},
+            data={
+                "uuid": uuid,
+                "timeout_s": timeout,
+                "model": model,
+                "strategy": strategy,
+                "elapsed_s": round(max(0.0, time.monotonic() - started), 3),
+            },
             exc=exc,
         )
         raise
@@ -314,8 +393,9 @@ async def write_settings(
     uuid: str,
     updates: Mapping[str, int],
     *,
-    timeout: float = 15.0,
+    timeout: float = DEFAULT_GATT_TIMEOUT,
     model: str = DEFAULT_MODEL,
+    ble_device: BLEDevice | None = None,
     client_factory: Callable[..., Any] = BleakClient,
 ) -> dict[str, int]:
     """Validate and write one or more GATT settings in a single BLE connection."""
@@ -331,15 +411,21 @@ async def write_settings(
         payload = encode_value(spec, value)
         prepared.append((spec, int(value), payload))
 
+    target, strategy = await _resolve_client_target(
+        uuid, ble_device=ble_device, client_factory=client_factory
+    )
+    started = time.monotonic()
+
     log_event(
         logger,
         logging.INFO,
         "gatt.write.start",
-        f"Writing {len(prepared)} GATT setting(s) to {uuid}",
+        f"Writing {len(prepared)} GATT setting(s) to {uuid} (strategy={strategy})",
         data={
             "uuid": uuid,
             "timeout_s": timeout,
             "model": model,
+            "strategy": strategy,
             "updates": {
                 spec.key: {"value": value, "hex": payload.hex()}
                 for spec, value, payload in prepared
@@ -349,7 +435,18 @@ async def write_settings(
 
     written: dict[str, int] = {}
     try:
-        async with client_factory(uuid, timeout=timeout) as client:
+        async with client_factory(target, timeout=timeout) as client:
+            log_event(
+                logger,
+                logging.INFO,
+                "gatt.connect.ok",
+                f"Connected to {uuid} for write in {time.monotonic() - started:.2f}s",
+                data={
+                    "uuid": uuid,
+                    "strategy": strategy,
+                    "connect_elapsed_s": round(max(0.0, time.monotonic() - started), 3),
+                },
+            )
             for spec, value, payload in prepared:
                 await client.write_gatt_char(spec.uuid, payload, response=True)
                 written[spec.key] = value
@@ -359,7 +456,13 @@ async def write_settings(
             logging.ERROR,
             "gatt.write.error",
             f"GATT write failed for {uuid}: {exc}",
-            data={"uuid": uuid, "timeout_s": timeout, "keys": [spec.key for spec, _, _ in prepared]},
+            data={
+                "uuid": uuid,
+                "timeout_s": timeout,
+                "strategy": strategy,
+                "elapsed_s": round(max(0.0, time.monotonic() - started), 3),
+                "keys": [spec.key for spec, _, _ in prepared],
+            },
             exc=exc,
         )
         raise
@@ -379,8 +482,9 @@ async def sync_device_time(
     *,
     clock_format: int | None = None,
     now: datetime | None = None,
-    timeout: float = 15.0,
+    timeout: float = DEFAULT_GATT_TIMEOUT,
     model: str = DEFAULT_MODEL,
+    ble_device: BLEDevice | None = None,
     client_factory: Callable[..., Any] = BleakClient,
 ) -> dict[str, int]:
     """Write local UTC epoch, timezone offset in minutes, and optional clock format."""
@@ -390,5 +494,6 @@ async def sync_device_time(
         updates,
         timeout=timeout,
         model=model,
+        ble_device=ble_device,
         client_factory=client_factory,
     )
