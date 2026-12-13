@@ -111,7 +111,9 @@ def _ble_error_hints(*, gatt: bool) -> list[str]:
         "(System Settings -> Privacy & Security -> Bluetooth).",
     ]
     if gatt:
-        hints.append("Confirm the device is in Setup Mode (single button press; screen shows 'SEt').")
+        hints.append(
+            "Put the device in BLE pairing mode: press once (SEt), then 4 times rapidly (display shows 'bLE')."
+        )
         hints.append("Confirm the CoreBluetooth UUID is still valid.")
     else:
         hints.append("Confirm the Shelly BLU device is powered on and within BLE range.")
@@ -163,10 +165,10 @@ class SetupModeModal(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         lines = [
-            "Press the physical button on the Shelly BLU device [bold]once[/bold] so the e-paper "
-            "displays [bold cyan]SEt[/bold cyan] (connectable ~3 min; wakes every ~30s).",
-            "Tip: Click [bold]Connect[/bold] first (or right after pressing the button) so macOS "
-            "catches the immediate wake burst.",
+            "Put the Shelly BLU device into [bold cyan]BLE Pairing Mode[/bold cyan]:",
+            "  1. Press the button [bold]once[/bold] -> display shows [bold]SEt[/bold].",
+            "  2. While [bold]SEt[/bold] is shown, press [bold]4 times rapidly[/bold] -> display shows [bold green]bLE[/bold green].",
+            "[dim](Note: pressing 4x on the normal screen inverts display colors.)[/dim]",
             "",
             f"Action: [bold]{self._action_label}[/bold]",
             f"Target: [cyan]{self._uuid}[/cyan]",
@@ -476,7 +478,10 @@ class ShellyTuiApp(App[None]):
                 rh_s = fmt_float(dev.humidity, "%", 0)
                 bat_s = f"{dev.battery}%" if dev.battery is not None else "—"
                 rssi_s = f"{dev.rssi}"
-            table.add_row(dev.name, temp_s, rh_s, bat_s, rssi_s, str(dev.packet_count), key=dev.uuid.upper())
+            name_cell = Text(dev.name)
+            if dev.ble_pairing_mode:
+                name_cell.append(" [bLE]", style="bold green")
+            table.add_row(name_cell, temp_s, rh_s, bat_s, rssi_s, str(dev.packet_count), key=dev.uuid.upper())
 
         if self._row_order:
             if self._selected_key not in self._devices:
@@ -505,6 +510,8 @@ class ShellyTuiApp(App[None]):
 
         text = Text()
         text.append(dev.name, style="bold")
+        if dev.ble_pairing_mode:
+            text.append("  [bLE Ready]", style="bold green")
         text.append("  ")
         text.append(dev.uuid, style="cyan")
         text.append("\n")
@@ -522,7 +529,9 @@ class ShellyTuiApp(App[None]):
                 parts.append(f"Lux: {fmt_float(dev.illuminance, ' lx', 1)}")
             parts.append(f"Bat: {f'{dev.battery}%' if dev.battery is not None else '—'}")
             parts.append(f"RSSI: {dev.rssi} dBm")
-            if dev.connectable is not None:
+            if dev.ble_pairing_mode is True:
+                parts.append("Mode: bLE (GATT Ready)")
+            elif dev.connectable is not None:
                 parts.append(f"Connectable: {'Yes' if dev.connectable else 'No'}")
             pkt_part = f"Pkts: {dev.packet_count}"
             if dev.packet_id is not None:
@@ -534,7 +543,7 @@ class ShellyTuiApp(App[None]):
         inspected = self._inspected.get(dev.uuid.upper())
         if inspected is None:
             gatt_box.update(
-                "Not inspected yet. Wake device to [bold]SEt[/bold] and press [bold]Inspect (i)[/bold]."
+                "Not inspected yet. Put device in [bold]bLE[/bold] mode (1x SEt -> 4x bLE) and press [bold]Inspect (i)[/bold]."
             )
         else:
             lines: list[str] = []
@@ -678,6 +687,8 @@ class ShellyTuiApp(App[None]):
 
         def _on_update(event: str, dev: ScannedDevice, _reading: BTHomeReading) -> None:
             key = dev.uuid.upper()
+            prev = self._devices.get(key)
+            was_ble = bool(prev.ble_pairing_mode) if prev is not None else False
             self._devices[key] = dev
             newly_selected = self._selected_key is None
             if newly_selected:
@@ -689,6 +700,12 @@ class ShellyTuiApp(App[None]):
             )
             if event == "discovered":
                 self._log(f"Discovered [bold]{dev.name}[/bold] ([cyan]{dev.uuid}[/cyan], {dev.rssi} dBm).")
+            if dev.ble_pairing_mode and not was_ble:
+                self._log(
+                    f"[green]{dev.name} ({dev.uuid}) is in bLE pairing mode (ready for GATT).[/green]",
+                    event="tui.ble_mode",
+                    data={"uuid": dev.uuid},
+                )
 
         try:
             devices = await self._scan_fn(timeout=self._scan_timeout, on_update=_on_update)
@@ -758,7 +775,7 @@ class ShellyTuiApp(App[None]):
         dev = self._devices.get(uuid.upper())
         ble_dev = dev.ble_device if dev is not None else None
         self._set_status(
-            f"Armed for GATT inspect on {uuid} (waiting for SEt burst, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
+            f"Connecting via GATT for inspect on {uuid} (ensure bLE mode, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
         )
         self._log(f"Inspecting GATT state on [cyan]{uuid}[/cyan]...")
         succeeded = False
@@ -797,7 +814,7 @@ class ShellyTuiApp(App[None]):
         dev = self._devices.get(uuid.upper())
         ble_dev = dev.ble_device if dev is not None else None
         self._set_status(
-            f"Armed for GATT time sync on {uuid} (waiting for SEt burst, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
+            f"Connecting via GATT for time sync on {uuid} (ensure bLE mode, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
         )
         self._log(f"Syncing local time to [cyan]{uuid}[/cyan]...")
         try:
@@ -850,7 +867,7 @@ class ShellyTuiApp(App[None]):
         dev = self._devices.get(uuid.upper())
         ble_dev = dev.ble_device if dev is not None else None
         self._set_status(
-            f"Armed for GATT write on {uuid} (waiting for SEt burst, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
+            f"Connecting via GATT for write on {uuid} (ensure bLE mode, up to {DEFAULT_GATT_TIMEOUT:.0f}s)..."
         )
         self._log(f"Writing settings to [cyan]{uuid}[/cyan]...")
         succeeded = False

@@ -72,6 +72,7 @@ def test_build_cli_command_variants() -> None:
 
 async def test_tui_live_scan_populates_table_and_cli_bar() -> None:
     dev = _sample_device()
+    dev.ble_pairing_mode = True
     reading = BTHomeReading(
         uuid=dev.uuid,
         name=dev.name,
@@ -82,6 +83,7 @@ async def test_tui_live_scan_populates_table_and_cli_bar() -> None:
         humidity=dev.humidity,
         battery=dev.battery,
         packet_id=dev.packet_id,
+        ble_pairing_mode=True,
     )
 
     async def fake_scan(timeout: float = 60.0, *, on_update: Any = None) -> list[ScannedDevice]:
@@ -104,6 +106,7 @@ async def test_tui_live_scan_populates_table_and_cli_bar() -> None:
         summary = str(app.query_one("#device-summary", Static).render())
         assert TEST_UUID in summary
         assert "21.00 °C" in summary
+        assert "bLE (GATT Ready)" in summary
 
 
 async def test_tui_inspect_modal_cancel_confirm_and_apply_diff() -> None:

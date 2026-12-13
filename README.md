@@ -77,14 +77,16 @@ uv run shelly-ctl scan --timeout 120 --first --format uuids # one full UUID per 
 
 `scan` supports `--format` / `-f` (`auto`, `table`, `cards`, `json`, `jsonl`, `tsv`, `uuids`), `--stop-after <N>` / `-n`, `--first`, and graceful `Ctrl+C` early completion. In `json` and `jsonl` modes, Bluetooth errors emit a structured JSON error payload to `stderr` (exit code `1`).
 
-### 2. Enter Connectable Setup Mode (for GATT Commands)
+### 2. Enter Connectable BLE Mode (for GATT Commands)
 
-Battery-powered Shelly BLU devices sleep between BTHome v2 broadcasts and reject GATT connections during normal operation. Before running `inspect`, `sync-time`, `set-units`, or `config`:
+Battery-powered Shelly BLU devices sleep between BTHome v2 broadcasts and reject GATT connections during normal operation (and in `SEt` alone). Before running `inspect`, `sync-time`, `set-units`, or `config`:
 
-1. Press the physical button on the `SBHT-103C` **once**.
-2. Confirm the e-paper display shows **`SEt`** (connectable for ~3 minutes).
+1. Press the physical button on the `SBHT-103C` **once** so the e-paper display shows **`SEt`**.
+2. While **`SEt`** is shown, press the button **4 times rapidly** so the display shows **`bLE`** (active BLE GATT pairing mode).
 
-By default, GATT commands prompt you to confirm `SEt` before connecting. Pass `-y` / `--yes` to skip the prompt in scripts.
+*(Note: pressing 4 times rapidly on the normal temp/humidity display inverts the e-paper colors.)*
+
+By default, GATT commands prompt you to confirm `bLE` mode before connecting. Pass `-y` / `--yes` to skip the prompt in scripts.
 
 ### 3. Inspect Device Settings & Coin-Cell Voltages (`inspect`)
 

@@ -106,6 +106,22 @@ def test_render_scan_cards_handles_encrypted_and_markup_chars() -> None:
     assert "encrypted" in text
 
 
+def test_render_and_serialize_ble_pairing_mode_badge() -> None:
+    dev = _sample_device()
+    dev.ble_pairing_mode = True
+
+    c_cards = Console(width=80, record=True, force_terminal=False)
+    c_cards.print(render_scan_cards([dev]))
+    assert "[bLE]" in c_cards.export_text()
+
+    c_table = Console(width=120, record=True, force_terminal=False)
+    c_table.print(render_scan_table([dev]))
+    assert "[bLE]" in c_table.export_text()
+
+    data = json.loads(serialize_scan_json([dev], timeout_s=10.0, elapsed_s=1.0, stopped_early=False))
+    assert data["devices"][0]["ble_pairing_mode"] is True
+
+
 def test_serialize_scan_json_and_jsonl() -> None:
     dev = _sample_device(illuminance=120.0)
     raw_json = serialize_scan_json([dev], timeout_s=120.0, elapsed_s=12.3456, stopped_early=True)

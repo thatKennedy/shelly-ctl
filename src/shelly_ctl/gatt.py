@@ -22,7 +22,7 @@ from shelly_ctl.logging_config import log_event
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "sbht_103c"
-DEFAULT_GATT_TIMEOUT = 65.0
+DEFAULT_GATT_TIMEOUT = 30.0
 
 _TYPE_BOUNDS: dict[str, tuple[int, int]] = {
     "uint8": (0, 255),

@@ -267,6 +267,7 @@ def test_inspect_command_prompts_and_displays_settings(monkeypatch: pytest.Monke
     res = runner.invoke(cli.app, ["inspect", "UUID-123"], input="y\n")
     assert res.exit_code == 0
     assert "SEt" in res.stdout
+    assert "bLE" in res.stdout
     assert "Celsius (°C)" in res.stdout
     assert "2.98 V" in res.stdout
     assert "2.96 V" in res.stdout
@@ -398,6 +399,7 @@ def test_ble_error_exits_cleanly_with_code_1(monkeypatch: pytest.MonkeyPatch) ->
     assert res.exit_code == 1
     assert "Bluetooth Error" in res.output
     assert "SEt" in res.output
+    assert "bLE" in res.output
 
 
 def test_tui_command_non_tty_guard_and_tty_launch(monkeypatch: pytest.MonkeyPatch) -> None:

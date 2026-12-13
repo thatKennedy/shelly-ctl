@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 BTHOME_SERVICE_UUID = "0000fcd2-0000-1000-8000-00805f9b34fb"
 BTHOME_SHORT_UUID = "fcd2"
+SHELLY_MANUFACTURER_ID = 0x0BA9
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class BTHomeReading:
     packet_id: int | None = None
     encrypted: bool = False
     connectable: bool | None = None
+    ble_pairing_mode: bool | None = None
     raw_service_data: bytes = b""
 
 
@@ -58,6 +60,7 @@ class ScannedDevice:
     packet_id: int | None = None
     encrypted: bool = False
     connectable: bool | None = None
+    ble_pairing_mode: bool | None = None
     last_seen: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     packet_count: int = 1
     ble_device: BLEDevice | None = field(default=None, repr=False, compare=False)
@@ -112,6 +115,18 @@ def _extract_is_connectable(advertisement_data: AdvertisementData) -> bool | Non
     return None
 
 
+def _extract_ble_pairing_mode(manufacturer_data: dict[int, bytes]) -> bool | None:
+    """Detect SBHT-103C `bLE` GATT pairing mode from Shelly 0x0BA9 manufacturer data.
+
+    Shelly's 0x0BA9 payload begins with block type 0x01 followed by a flags byte:
+    0x01 in normal / SEt mode, and 0x11 (bit 4 set) in active `bLE` pairing mode.
+    """
+    payload = manufacturer_data.get(SHELLY_MANUFACTURER_ID)
+    if payload is None or len(payload) < 2 or payload[0] != 0x01:
+        return None
+    return bool(payload[1] & 0x10)
+
+
 def _extract_numeric(
     entity_values: dict[Any, Any],
     prefix: str,
@@ -158,6 +173,7 @@ def decode_bthome_advertisement(
         service_uuids.append(BTHOME_SERVICE_UUID)
 
     connectable = _extract_is_connectable(advertisement_data)
+    ble_pairing_mode = _extract_ble_pairing_mode(manufacturer_data)
 
     service_info = BluetoothServiceInfoBleak(
         name=display_name,
@@ -205,6 +221,7 @@ def decode_bthome_advertisement(
         packet_id=packet_id,
         encrypted=encrypted,
         connectable=connectable,
+        ble_pairing_mode=ble_pairing_mode,
         raw_service_data=service_data[BTHOME_SERVICE_UUID],
     )
 
@@ -339,6 +356,7 @@ async def scan_devices(
                 packet_id=reading.packet_id,
                 encrypted=reading.encrypted,
                 connectable=reading.connectable,
+                ble_pairing_mode=reading.ble_pairing_mode,
                 last_seen=reading.seen_at,
                 packet_count=1,
                 ble_device=device,
@@ -360,6 +378,7 @@ async def scan_devices(
                     "packet_id": scanned.packet_id,
                     "encrypted": scanned.encrypted,
                     "connectable": scanned.connectable,
+                    "ble_pairing_mode": scanned.ble_pairing_mode,
                 },
             )
         else:
@@ -370,6 +389,8 @@ async def scan_devices(
             existing.ble_device = device
             if reading.connectable is not None:
                 existing.connectable = reading.connectable
+            if reading.ble_pairing_mode is not None:
+                existing.ble_pairing_mode = reading.ble_pairing_mode
             if reading.name and reading.name != "Unknown BTHome":
                 existing.name = reading.name
             if reading.temperature is not None:
@@ -395,6 +416,7 @@ async def scan_devices(
                     "packet_id": reading.packet_id,
                     "packet_count": scanned.packet_count,
                     "connectable": scanned.connectable,
+                    "ble_pairing_mode": scanned.ble_pairing_mode,
                     "raw_hex": reading.raw_service_data.hex(),
                 },
             )

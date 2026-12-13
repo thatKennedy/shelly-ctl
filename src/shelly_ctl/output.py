@@ -71,6 +71,7 @@ def scanned_device_to_dict(dev: ScannedDevice) -> dict[str, Any]:
         "packet_count": dev.packet_count,
         "encrypted": dev.encrypted,
         "connectable": dev.connectable,
+        "ble_pairing_mode": dev.ble_pairing_mode,
         "last_seen_utc": _utc_isoformat(dev.last_seen),
     }
 
@@ -116,6 +117,7 @@ def serialize_scan_event_jsonl(
         "packet_count": dev.packet_count,
         "encrypted": reading.encrypted,
         "connectable": reading.connectable,
+        "ble_pairing_mode": reading.ble_pairing_mode,
         "seen_at_utc": _utc_isoformat(reading.seen_at),
     }
     return json.dumps(payload, separators=(",", ":"))
@@ -245,9 +247,13 @@ def render_scan_table(devices: list[ScannedDevice]) -> Table:
             lux_str = fmt_float(dev.illuminance, " lx", precision=1)
             bat_str = f"{dev.battery}%" if dev.battery is not None else "—"
 
-        row: list[str] = [
+        name_cell = Text(dev.name, style="bold")
+        if dev.ble_pairing_mode:
+            name_cell.append(" [bLE]", style="bold green")
+
+        row: list[RenderableType] = [
             dev.uuid,
-            dev.name,
+            name_cell,
             temp_str,
             hum_str,
         ]
@@ -278,6 +284,8 @@ def render_scan_cards(
     for idx, dev in enumerate(devices):
         header = Text(no_wrap=True, overflow="ignore")
         header.append(dev.name, style="bold")
+        if dev.ble_pairing_mode:
+            header.append(" [bLE]", style="bold green")
         header.append("  ")
         header.append(dev.uuid, style="cyan")
         renderables.append(header)

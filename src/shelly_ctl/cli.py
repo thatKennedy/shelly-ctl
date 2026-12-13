@@ -176,13 +176,13 @@ def _prompt_setup_mode(uuid: str, *, skip_prompt: bool) -> None:
         return
     console.print(
         Panel(
-            "Press the button on the Shelly BLU device [bold]once[/bold] to enter "
-            "[bold cyan]Setup Mode[/bold cyan] (e-paper displays [bold]SEt[/bold], "
-            "connectable for ~3 minutes, wakes every ~30s).\n"
-            "Tip: You can press the button right before or right after confirming so macOS "
-            "catches the immediate wake burst.\n"
+            "Put the Shelly BLU device into [bold cyan]BLE Pairing Mode[/bold cyan]:\n"
+            "  1. Press the button [bold]once[/bold] -> e-paper displays [bold]SEt[/bold].\n"
+            "  2. While [bold]SEt[/bold] is shown, press [bold]4 times rapidly[/bold] -> "
+            "e-paper displays [bold green]bLE[/bold green].\n"
+            "[dim](Note: pressing 4x on the normal screen inverts display colors.)[/dim]\n"
             f"Target UUID: [bold]{uuid}[/bold]",
-            title="Connectable Setup Mode Required",
+            title="Connectable BLE Mode Required",
             border_style="yellow",
         )
     )
@@ -221,7 +221,7 @@ def _handle_ble_error(
     if gatt:
         hints.extend(
             [
-                "Confirm the device is awake in Setup Mode (single button press; screen shows 'SEt').",
+                "Confirm the device is in BLE Pairing Mode: press once (SEt), then 4 times rapidly (screen shows 'bLE').",
                 "Verify the CoreBluetooth UUID matches the current output of `shelly-ctl scan`.",
             ]
         )

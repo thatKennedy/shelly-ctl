@@ -408,3 +408,50 @@ def test_decode_extracts_corebluetooth_connectable_flag() -> None:
     reading_no = decode_bthome_advertisement(dev, adv_non, timestamp=2.0)
     assert reading_no is not None
     assert reading_no.connectable is False
+
+
+async def test_decode_detects_shelly_ble_pairing_mode_and_preserves_telemetry() -> None:
+    normal_mfg = {0x0BA9: bytes.fromhex("0101000b0c000a64a243ed2cc0")}
+    ble_mfg = {0x0BA9: bytes.fromhex("0111000b0c000a64a243ed2cc0")}
+
+    dev = BLEDevice("BLE-UUID", "SBHT-103C", None)
+    adv_normal = AdvertisementData(
+        local_name="SBHT-103C",
+        manufacturer_data=normal_mfg,
+        service_data={BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=226, battery=100, temp_centi=2250, humidity_centi=3400)},
+        service_uuids=[],
+        tx_power=None,
+        rssi=-55,
+        platform_data=(),
+    )
+    adv_ble_beacon = AdvertisementData(
+        local_name="SBHT-103C",
+        manufacturer_data=ble_mfg,
+        service_data={BTHOME_SERVICE_UUID: bytes.fromhex("4000ec")},
+        service_uuids=[],
+        tx_power=None,
+        rssi=-42,
+        platform_data=(),
+    )
+
+    r_normal = decode_bthome_advertisement(dev, adv_normal, timestamp=1.0)
+    assert r_normal is not None
+    assert r_normal.ble_pairing_mode is False
+
+    r_ble = decode_bthome_advertisement(dev, adv_ble_beacon, timestamp=2.0)
+    assert r_ble is not None
+    assert r_ble.ble_pairing_mode is True
+    assert r_ble.packet_id == 0xEC
+    assert r_ble.temperature is None
+
+    # Aggregating normal telemetry followed by a 3-byte bLE beacon preserves temp/RH/battery
+    def factory(*, detection_callback: Callable[[BLEDevice, AdvertisementData], None]) -> FakeBleakScanner:
+        return FakeBleakScanner([(dev, adv_normal), (dev, adv_ble_beacon)], detection_callback)
+
+    devices = await scan_devices(timeout=0.01, scanner_factory=factory)
+    assert len(devices) == 1
+    assert devices[0].ble_pairing_mode is True
+    assert devices[0].temperature == pytest.approx(22.50)
+    assert devices[0].humidity == pytest.approx(34.0)
+    assert devices[0].battery == 100
+    assert devices[0].rssi == -42
