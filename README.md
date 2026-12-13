@@ -36,6 +36,27 @@ uv run shelly-ctl --help
 
 ## Usage
 
+### Interactive Terminal UI (`uv run tui`) — Primary Human Interface
+
+Launch the Textual TUI from the repository root to scan live, inspect GATT and coin-cell telemetry, toggle `SBHT-103C` settings, and copy the equivalent CLI command:
+
+```bash
+# Primary entrypoint (auto-starts a 60s passive scan)
+uv run tui
+
+# Or run bare `shelly-ctl` in an interactive terminal
+uv run shelly-ctl
+
+# Preselect a known device UUID without waiting for a BTHome broadcast
+uv run tui --uuid <COREBLUETOOTH-UUID> --no-scan
+```
+
+Keybindings: `s` Scan/Stop · `i` Inspect GATT · `t` Sync Time · `a` Apply Settings · `c` Copy CLI command · `q` Quit. (`uv run tui` and `shelly-ctl tui` require an interactive TTY; non-TTY invocations exit with code `2`.)
+
+---
+
+## CLI Subcommands (Scripting, Pipelines & Agents)
+
 ### 1. Discover Devices (`scan`)
 
 macOS CoreBluetooth exposes deterministic per-Mac peripheral UUIDs instead of hardware BLE MAC addresses. Run `scan` first to find your device's CoreBluetooth UUID:
@@ -110,20 +131,6 @@ Passively listen to BTHome v2 broadcasts from a specific CoreBluetooth UUID (pre
 ```bash
 uv run shelly-ctl monitor <COREBLUETOOTH-UUID> --duration 30
 ```
-
-### 8. Interactive Terminal UI (`tui`)
-
-Launch the Textual TUI to scan live, inspect GATT/coin-cell telemetry, toggle `SBHT-103C` settings, and copy the equivalent CLI command:
-
-```bash
-# Auto-start a 60s passive scan in the TUI
-uv run shelly-ctl tui
-
-# Preselect a known device UUID without waiting for a BTHome broadcast
-uv run shelly-ctl tui --uuid <COREBLUETOOTH-UUID> --no-scan
-```
-
-Keybindings: `s` Scan/Stop · `i` Inspect GATT · `t` Sync Time · `a` Apply Settings · `c` Copy CLI command · `q` Quit. (`shelly-ctl tui` requires an interactive TTY; non-TTY invocations exit with code `2`.)
 
 ## GATT Characteristic Reference
 

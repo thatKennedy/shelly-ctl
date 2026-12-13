@@ -441,3 +441,81 @@ def test_tui_command_non_tty_guard_and_tty_launch(monkeypatch: pytest.MonkeyPatc
         "autostart_scan": False,
         "ran": True,
     }
+
+
+def test_bare_shelly_ctl_launches_tui_on_tty_and_prints_help_on_non_tty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from shelly_ctl import tui as tui_mod
+
+    launched: list[bool] = []
+
+    class FakeTuiApp:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def run(self) -> None:
+            launched.append(True)
+
+    monkeypatch.setattr(tui_mod, "ShellyTuiApp", FakeTuiApp)
+
+    # Non-TTY prints help and exits cleanly without launching TUI
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: False)
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
+    non_tty = runner.invoke(cli.app, [])
+    assert non_tty.exit_code == 0
+    assert "Usage:" in non_tty.stdout
+    assert "scan" in non_tty.stdout
+    assert launched == []
+
+    # Interactive TTY launches the TUI directly
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: True)
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+    tty_res = runner.invoke(cli.app, [])
+    assert tty_res.exit_code == 0
+    assert launched == [True]
+
+
+def test_standalone_tui_script_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    from shelly_ctl import tui as tui_mod
+
+    help_res = runner.invoke(tui_mod.tui_cli, ["--help"])
+    assert help_res.exit_code == 0
+    assert "--uuid" in help_res.stdout
+    assert "--timeout" in help_res.stdout
+    assert "--no-scan" in help_res.stdout
+
+    # Non-TTY exits with code 2
+    monkeypatch.setattr(tui_mod, "_is_interactive_tty", lambda: False)
+    non_tty = runner.invoke(tui_mod.tui_cli, [])
+    assert non_tty.exit_code == 2
+    assert "interactive terminal" in non_tty.output
+
+    # TTY launches ShellyTuiApp with parsed arguments
+    launched: dict[str, Any] = {}
+
+    class FakeTuiApp:
+        def __init__(
+            self,
+            *,
+            initial_uuid: str | None = None,
+            scan_timeout: float = 60.0,
+            autostart_scan: bool = True,
+        ) -> None:
+            launched["initial_uuid"] = initial_uuid
+            launched["scan_timeout"] = scan_timeout
+            launched["autostart_scan"] = autostart_scan
+
+        def run(self) -> None:
+            launched["ran"] = True
+
+    monkeypatch.setattr(tui_mod, "_is_interactive_tty", lambda: True)
+    monkeypatch.setattr(tui_mod, "ShellyTuiApp", FakeTuiApp)
+    tty_res = runner.invoke(tui_mod.tui_cli, ["--uuid", "UUID-XYZ", "--timeout", "45", "--no-scan"])
+    assert tty_res.exit_code == 0
+    assert launched == {
+        "initial_uuid": "UUID-XYZ",
+        "scan_timeout": 45.0,
+        "autostart_scan": False,
+        "ran": True,
+    }

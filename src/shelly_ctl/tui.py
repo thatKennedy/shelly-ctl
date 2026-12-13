@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
-from typing import Any
+import sys
+from typing import Annotated, Any
 
 from bleak.exc import BleakError
+from rich.console import Console
 from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
@@ -16,6 +18,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Header, Label, RichLog, Select, Static
 from textual.worker import Worker, WorkerState
+import typer
 
 from shelly_ctl.gatt import (
     CharacteristicSpec,
@@ -761,3 +764,75 @@ class ShellyTuiApp(App[None]):
         finally:
             self._gatt_busy = False
             self._refresh_detail_pane(sync_controls=succeeded)
+
+
+def _is_interactive_tty() -> bool:
+    """Return True when both stdin and stdout are attached to an interactive terminal."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def launch_tui(
+    *,
+    uuid: str | None = None,
+    timeout: float = 60.0,
+    no_scan: bool = False,
+    is_tty: bool | None = None,
+) -> None:
+    """Validate interactive TTY and launch the Textual TUI."""
+    interactive = _is_interactive_tty() if is_tty is None else is_tty
+    if not interactive:
+        Console(stderr=True).print(
+            "[bold red]`shelly-ctl tui` requires an interactive terminal (TTY).[/bold red] "
+            "For non-interactive or scripted use, run `shelly-ctl scan --format json`."
+        )
+        raise typer.Exit(code=2)
+
+    tui_app = ShellyTuiApp(
+        initial_uuid=uuid,
+        scan_timeout=timeout,
+        autostart_scan=not no_scan,
+    )
+    tui_app.run()
+
+
+tui_cli = typer.Typer(
+    name="tui",
+    help="Launch the interactive Shelly BLU Textual TUI.",
+    add_completion=False,
+)
+
+
+@tui_cli.callback(invoke_without_command=True)
+def _tui_entry(
+    uuid: Annotated[
+        str | None,
+        typer.Option(
+            "--uuid",
+            "-u",
+            help="Optional CoreBluetooth UUID to preselect on startup.",
+        ),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option(
+            "--timeout",
+            "-t",
+            min=1.0,
+            help="Default BLE scan duration in seconds.",
+        ),
+    ] = 60.0,
+    no_scan: Annotated[
+        bool,
+        typer.Option(
+            "--no-scan",
+            help="Open the TUI without auto-starting a BLE scan on launch.",
+        ),
+    ] = False,
+) -> None:
+    """Launch the interactive Textual TUI for discovering and configuring Shelly BLU devices."""
+    launch_tui(uuid=uuid, timeout=timeout, no_scan=no_scan)
+
+
+def main() -> None:
+    """Console script entrypoint for `uv run tui`."""
+    tui_cli()

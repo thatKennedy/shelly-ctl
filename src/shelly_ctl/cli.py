@@ -52,7 +52,7 @@ from shelly_ctl.scanner import (
 app = typer.Typer(
     name="shelly-ctl",
     help="Discover, diagnose, and configure Shelly BLU devices (SBHT-103C) from macOS.",
-    no_args_is_help=True,
+    invoke_without_command=True,
 )
 
 console = Console()
@@ -74,6 +74,7 @@ def _version_callback(value: bool) -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     version: Annotated[
         bool,
         typer.Option(
@@ -86,6 +87,17 @@ def main(
     ] = False,
 ) -> None:
     """Discover, diagnose, and configure Shelly BLU devices from macOS."""
+    if ctx.invoked_subcommand is not None:
+        return
+
+    if _stdout_is_tty() and _stdin_is_tty():
+        from shelly_ctl.tui import launch_tui
+
+        launch_tui(is_tty=True)
+        return
+
+    typer.echo(ctx.get_help())
+    raise typer.Exit(code=0)
 
 
 def _prompt_setup_mode(uuid: str, *, skip_prompt: bool) -> None:
@@ -671,18 +683,11 @@ def tui(
     ] = False,
 ) -> None:
     """Launch the interactive Textual TUI for discovering and configuring Shelly BLU devices."""
-    if not (_stdout_is_tty() and _stdin_is_tty()):
-        err_console.print(
-            "[bold red]`shelly-ctl tui` requires an interactive terminal (TTY).[/bold red] "
-            "For non-interactive or scripted use, run `shelly-ctl scan --format json`."
-        )
-        raise typer.Exit(code=2)
+    from shelly_ctl.tui import launch_tui
 
-    from shelly_ctl.tui import ShellyTuiApp
-
-    tui_app = ShellyTuiApp(
-        initial_uuid=uuid,
-        scan_timeout=timeout,
-        autostart_scan=not no_scan,
+    launch_tui(
+        uuid=uuid,
+        timeout=timeout,
+        no_scan=no_scan,
+        is_tty=_stdout_is_tty() and _stdin_is_tty(),
     )
-    tui_app.run()

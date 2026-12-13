@@ -10,8 +10,8 @@ The project uses a `src/` layout managed by `uv`:
 - `src/shelly_ctl/gatt.py` — Loads the YAML registry into frozen `CharacteristicSpec` dataclasses, implements validated little-endian `struct` encoders/decoders and value formatters, and provides async `BleakClient` read/write helpers (`inspect_device`, `sync_device_time`, `write_settings`).
 - `src/shelly_ctl/scanner.py` — Passive BLE scanner for BTHome v2 (`0xFCD2` / `0000fcd2-0000-1000-8000-00805f9b34fb`) advertisements decoded with `bthome-ble` + `habluetooth.BluetoothServiceInfoBleak`, plus RSSI and packet-cadence statistics computation (`scan_devices`, `monitor_device`, `compute_monitor_stats`). Supports `stop_after`, `on_update` hooks, and PyObjC-safe type coercion for CoreBluetooth.
 - `src/shelly_ctl/output.py` — TTY- and width-aware format resolution (`ScanFormat`), non-truncating Rich table/card renderers, and machine-readable serializers (`json` versioned envelope, streaming `jsonl`, `tsv`, `uuids`, and structured JSON errors).
-- `src/shelly_ctl/tui.py` — Interactive Textual TUI (`ShellyTuiApp`, `SetupModeModal`, `build_cli_command`) calling `scanner.py` and `gatt.py` in-process with dependency-injected async hooks for headless `Pilot` testing.
-- `src/shelly_ctl/cli.py` — Typer CLI application (`shelly-ctl = "shelly_ctl.cli:app"`) and Rich table/panel rendering for `scan`, `inspect`, `sync-time`, `set-units`, `config`, `monitor`, and `tui`.
+- `src/shelly_ctl/tui.py` — Interactive Textual TUI (`ShellyTuiApp`, `SetupModeModal`, `build_cli_command`, plus standalone `tui = "shelly_ctl.tui:main"` console script) calling `scanner.py` and `gatt.py` in-process with dependency-injected async hooks for headless `Pilot` testing.
+- `src/shelly_ctl/cli.py` — Typer CLI application (`shelly-ctl = "shelly_ctl.cli:app"`) that launches the TUI when run with no arguments in an interactive TTY (and prints help in non-TTY), plus Rich/JSON subcommands for `scan`, `inspect`, `sync-time`, `set-units`, `config`, `monitor`, and `tui`.
 - `tests/` — Unit tests covering GATT codecs, YAML schema integrity, BTHome v2 decoding, monitor statistics, mocked async `BleakClient`/`BleakScanner` flows, and Typer CLI invocation.
 
 ## `uv` Workflow Commands
@@ -25,6 +25,10 @@ uv sync
 # Add runtime or dev dependencies
 uv add <package>
 uv add --dev <package>
+
+# Launch the primary human interface (Textual TUI)
+uv run tui
+uv run tui --uuid <COREBLUETOOTH-UUID> --no-scan
 
 # Run the CLI
 uv run shelly-ctl --help
