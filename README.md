@@ -40,8 +40,20 @@ uv run shelly-ctl --help
 macOS CoreBluetooth exposes deterministic per-Mac peripheral UUIDs instead of hardware BLE MAC addresses. Run `scan` first to find your device's CoreBluetooth UUID:
 
 ```bash
-uv run shelly-ctl scan --timeout 10
+# Interactive terminal: auto-selects wide table (>=110 cols) or 80-col cards with live progress
+uv run shelly-ctl scan --timeout 60
+
+# Stop as soon as the first Shelly BLU device broadcasts (saves waiting on ~60s intervals)
+uv run shelly-ctl scan --timeout 120 --first
+
+# Machine-readable output for scripts, jq, and AI agents (also auto-selected when stdout is not a TTY)
+uv run shelly-ctl scan --timeout 120 --first --format json
+uv run shelly-ctl scan --timeout 120 --format jsonl        # live NDJSON event stream
+uv run shelly-ctl scan --timeout 120 --format tsv          # tab-separated values
+uv run shelly-ctl scan --timeout 120 --first --format uuids # one full UUID per line
 ```
+
+`scan` supports `--format` / `-f` (`auto`, `table`, `cards`, `json`, `jsonl`, `tsv`, `uuids`), `--stop-after <N>` / `-n`, `--first`, and graceful `Ctrl+C` early completion. In `json` and `jsonl` modes, Bluetooth errors emit a structured JSON error payload to `stderr` (exit code `1`).
 
 ### 2. Enter Connectable Setup Mode (for GATT Commands)
 

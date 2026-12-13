@@ -5,12 +5,17 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 from enum import Enum
+import shutil
+import sys
+import time
 from typing import Annotated
 
 from bleak.exc import BleakError
-from rich.console import Console
+from rich.console import Console, Group
+from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 import typer
 
 from shelly_ctl import __version__
@@ -22,6 +27,19 @@ from shelly_ctl.gatt import (
     load_characteristics,
     sync_device_time,
     write_settings,
+)
+from shelly_ctl.output import (
+    ScanFormat,
+    fmt_float,
+    render_scan_cards,
+    render_scan_table,
+    resolve_scan_format,
+    serialize_error_json,
+    serialize_scan_complete_jsonl,
+    serialize_scan_event_jsonl,
+    serialize_scan_json,
+    serialize_scan_tsv,
+    serialize_scan_uuids,
 )
 from shelly_ctl.scanner import (
     BTHomeReading,
@@ -89,72 +107,52 @@ def _prompt_setup_mode(uuid: str, *, skip_prompt: bool) -> None:
         raise typer.Exit(code=0)
 
 
-def _handle_ble_error(exc: Exception, *, gatt: bool) -> None:
+def _stdout_is_tty() -> bool:
+    """Return True when stdout is attached to an interactive terminal."""
+    return sys.stdout.isatty()
+
+
+def _terminal_width() -> int:
+    """Return current terminal width, honoring COLUMNS and live terminal size."""
+    return shutil.get_terminal_size(fallback=(80, 24)).columns
+
+
+def _handle_ble_error(
+    exc: Exception,
+    *,
+    gatt: bool,
+    json_output: bool = False,
+    command: str = "",
+) -> None:
     """Print an actionable error message for BLE/CoreBluetooth failures and exit."""
     hints = [
-        "- Verify Bluetooth is enabled on macOS and your terminal app has Bluetooth permission "
+        "Verify Bluetooth is enabled on macOS and your terminal app has Bluetooth permission "
         "(System Settings -> Privacy & Security -> Bluetooth).",
     ]
     if gatt:
         hints.extend(
             [
-                "- Confirm the device is awake in Setup Mode (single button press; screen shows 'SEt').",
-                "- Verify the CoreBluetooth UUID matches the current output of `shelly-ctl scan`.",
+                "Confirm the device is awake in Setup Mode (single button press; screen shows 'SEt').",
+                "Verify the CoreBluetooth UUID matches the current output of `shelly-ctl scan`.",
             ]
         )
     else:
-        hints.append("- Ensure the Shelly BLU device is powered on and within BLE range.")
+        hints.append("Ensure the Shelly BLU device is powered on and within BLE range.")
 
+    if json_output:
+        sys.stderr.write(serialize_error_json(exc, command=command or "cli", hints=hints) + "\n")
+        sys.stderr.flush()
+        raise typer.Exit(code=1)
+
+    bullet_hints = "\n".join(f"- {hint}" for hint in hints)
     err_console.print(
         Panel(
-            f"[bold red]{type(exc).__name__}:[/bold red] {exc}\n\n" + "\n".join(hints),
+            f"[bold red]{type(exc).__name__}:[/bold red] {exc}\n\n{bullet_hints}",
             title="Bluetooth Error",
             border_style="red",
         )
     )
     raise typer.Exit(code=1)
-
-
-def _fmt_float(value: float | None, suffix: str, precision: int = 1) -> str:
-    if value is None:
-        return "—"
-    return f"{value:.{precision}f}{suffix}"
-
-
-def _render_scan_table(devices: list[ScannedDevice]) -> Table:
-    table = Table(title="Discovered Shelly BLU / BTHome Devices", show_lines=False)
-    table.add_column("CoreBluetooth UUID", style="cyan", no_wrap=True)
-    table.add_column("Name", style="bold", no_wrap=True)
-    table.add_column("Temp", justify="right", no_wrap=True)
-    table.add_column("RH", justify="right", no_wrap=True)
-    table.add_column("Lux", justify="right", no_wrap=True)
-    table.add_column("Bat", justify="right", no_wrap=True)
-    table.add_column("RSSI", justify="right", no_wrap=True)
-    table.add_column("Pkts", justify="right", no_wrap=True)
-
-    for dev in devices:
-        if dev.encrypted and dev.temperature is None and dev.humidity is None:
-            temp_str = "[yellow]encrypted[/yellow]"
-            hum_str = "—"
-            lux_str = "—"
-            bat_str = "—"
-        else:
-            temp_str = _fmt_float(dev.temperature, " °C", precision=2)
-            hum_str = _fmt_float(dev.humidity, " %", precision=1)
-            lux_str = _fmt_float(dev.illuminance, " lx", precision=1)
-            bat_str = f"{dev.battery}%" if dev.battery is not None else "—"
-
-        table.add_row(
-            dev.uuid,
-            dev.name,
-            temp_str,
-            hum_str,
-            lux_str,
-            bat_str,
-            f"{dev.rssi} dBm",
-            str(dev.packet_count),
-        )
-    return table
 
 
 def _render_monitor_summary(stats: MonitorStats) -> Table:
@@ -214,27 +212,178 @@ def _render_monitor_summary(stats: MonitorStats) -> Table:
 def scan(
     timeout: Annotated[
         float,
-        typer.Option("--timeout", "-t", min=0.5, help="Scan duration in seconds."),
+        typer.Option("--timeout", "-t", min=0.5, help="Maximum scan duration in seconds."),
     ] = 10.0,
+    output_format: Annotated[
+        ScanFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            case_sensitive=False,
+            help="Output format: auto (TTY cards/table, non-TTY json), table, cards, json, jsonl, tsv, uuids.",
+        ),
+    ] = ScanFormat.AUTO,
+    stop_after: Annotated[
+        int | None,
+        typer.Option(
+            "--stop-after",
+            "-n",
+            min=1,
+            help="Stop scanning early once this many unique devices are discovered.",
+        ),
+    ] = None,
+    first: Annotated[
+        bool,
+        typer.Option(
+            "--first",
+            help="Stop scanning as soon as the first BTHome device is discovered (shorthand for --stop-after 1).",
+        ),
+    ] = False,
 ) -> None:
     """Scan passively for Shelly BLU / BTHome v2 advertisements."""
+    term_width = _terminal_width()
+    effective_format = resolve_scan_format(
+        output_format,
+        is_tty=_stdout_is_tty(),
+        width=term_width,
+    )
+    json_mode = effective_format in {ScanFormat.JSON, ScanFormat.JSONL}
+
+    if first and stop_after is not None and stop_after != 1:
+        msg = "Cannot combine --first with --stop-after > 1."
+        if json_mode:
+            sys.stderr.write(
+                serialize_error_json(
+                    ValueError(msg),
+                    command="scan",
+                    hints=["Pass either --first or --stop-after <N>."],
+                )
+                + "\n"
+            )
+            sys.stderr.flush()
+        else:
+            err_console.print(f"[bold red]{msg}[/bold red]")
+        raise typer.Exit(code=2)
+
+    effective_stop = 1 if first else stop_after
+    started = time.monotonic()
+
     try:
-        with console.status(
-            f"[bold cyan]Scanning for Shelly BLU BTHome advertisements ({timeout:.0f}s)...[/bold cyan]"
-        ):
-            devices = asyncio.run(scan_devices(timeout=timeout))
+        if effective_format is ScanFormat.JSONL:
+            def _emit_jsonl(event: str, dev: ScannedDevice, reading: BTHomeReading) -> None:
+                sys.stdout.write(serialize_scan_event_jsonl(event, dev, reading) + "\n")
+                sys.stdout.flush()
+
+            devices = asyncio.run(
+                scan_devices(timeout=timeout, stop_after=effective_stop, on_update=_emit_jsonl)
+            )
+        elif effective_format in {ScanFormat.TABLE, ScanFormat.CARDS} and err_console.is_terminal:
+            live_devices: dict[str, ScannedDevice] = {}
+
+            def _build_live_view() -> Group:
+                ordered = sorted(live_devices.values(), key=lambda d: d.rssi, reverse=True)
+                stop_hint = f", stop after {effective_stop}" if effective_stop else ""
+                status_line = Text(
+                    f"Scanning for Shelly BLU advertisements (up to {timeout:.0f}s{stop_hint}, "
+                    f"{len(ordered)} found, Ctrl+C to finish early)...",
+                    style="bold cyan",
+                )
+                if not ordered:
+                    return Group(status_line)
+                body = (
+                    render_scan_table(ordered)
+                    if effective_format is ScanFormat.TABLE
+                    else render_scan_cards(ordered)
+                )
+                return Group(status_line, Text(""), body)
+
+            with Live(
+                _build_live_view(),
+                console=err_console,
+                transient=True,
+                refresh_per_second=4,
+            ) as live:
+                def _on_live_update(
+                    _event: str, dev: ScannedDevice, _reading: BTHomeReading
+                ) -> None:
+                    live_devices[dev.uuid.upper()] = dev
+                    live.update(_build_live_view())
+
+                devices = asyncio.run(
+                    scan_devices(
+                        timeout=timeout,
+                        stop_after=effective_stop,
+                        on_update=_on_live_update,
+                    )
+                )
+        else:
+            devices = asyncio.run(
+                scan_devices(timeout=timeout, stop_after=effective_stop)
+            )
     except (BleakError, TimeoutError, OSError) as exc:
-        _handle_ble_error(exc, gatt=False)
+        _handle_ble_error(exc, gatt=False, json_output=json_mode, command="scan")
+        return
+
+    elapsed = max(0.0, time.monotonic() - started)
+    stopped_early = effective_stop is not None and len(devices) >= effective_stop
+
+    if effective_format is ScanFormat.JSON:
+        sys.stdout.write(
+            serialize_scan_json(
+                devices,
+                timeout_s=timeout,
+                elapsed_s=elapsed,
+                stopped_early=stopped_early,
+            )
+            + "\n"
+        )
+        sys.stdout.flush()
+        return
+
+    if effective_format is ScanFormat.JSONL:
+        sys.stdout.write(
+            serialize_scan_complete_jsonl(
+                elapsed_s=elapsed,
+                stopped_early=stopped_early,
+                device_count=len(devices),
+            )
+            + "\n"
+        )
+        sys.stdout.flush()
+        return
+
+    if effective_format is ScanFormat.TSV:
+        sys.stdout.write(serialize_scan_tsv(devices) + "\n")
+        sys.stdout.flush()
+        return
+
+    if effective_format is ScanFormat.UUIDS:
+        if devices:
+            sys.stdout.write(serialize_scan_uuids(devices) + "\n")
+            sys.stdout.flush()
         return
 
     if not devices:
-        console.print(
+        err_console.print(
             "[yellow]No BTHome (0xFCD2) devices detected.[/yellow] "
             "Try increasing `--timeout` or pressing the device button once to trigger an advertisement."
         )
         return
 
-    console.print(_render_scan_table(devices))
+    out_console = Console(width=term_width)
+    if effective_format is ScanFormat.TABLE:
+        out_console.print(render_scan_table(devices))
+    else:
+        plural = "device" if len(devices) == 1 else "devices"
+        out_console.print(
+            render_scan_cards(
+                devices,
+                title=f"Discovered {len(devices)} Shelly BLU / BTHome {plural}",
+            )
+        )
+
+    if err_console.is_terminal:
+        err_console.print(f"[dim]Next: shelly-ctl inspect {devices[0].uuid}[/dim]")
 
 
 @app.command()
@@ -469,9 +618,9 @@ def monitor(
             details = "[yellow]encrypted[/yellow]"
         else:
             details = (
-                f"T={_fmt_float(reading.temperature, '°C', 2)} "
-                f"RH={_fmt_float(reading.humidity, '%', 1)} "
-                f"Lux={_fmt_float(reading.illuminance, 'lx', 1)} "
+                f"T={fmt_float(reading.temperature, '°C', 2)} "
+                f"RH={fmt_float(reading.humidity, '%', 1)} "
+                f"Lux={fmt_float(reading.illuminance, 'lx', 1)} "
                 f"Bat={f'{reading.battery}%' if reading.battery is not None else '—'}"
             )
         console.print(

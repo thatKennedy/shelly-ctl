@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from typing import Any
 
 from bleak.exc import BleakError
@@ -27,9 +28,17 @@ def test_version_and_help() -> None:
         assert cmd in help_res.stdout
 
 
-def test_scan_command_renders_table_and_empty_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake_scan(timeout: float = 10.0) -> list[ScannedDevice]:
-        assert timeout == 5.0
+def test_scan_command_auto_non_tty_emits_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_scan(
+        timeout: float = 10.0,
+        *,
+        stop_after: int | None = None,
+        on_update: Any = None,
+    ) -> list[ScannedDevice]:
+        captured["timeout"] = timeout
+        captured["stop_after"] = stop_after
         return [
             ScannedDevice(
                 uuid="11111111-2222-3333-4444-555555555555",
@@ -41,24 +50,196 @@ def test_scan_command_renders_table_and_empty_state(monkeypatch: pytest.MonkeyPa
                 battery=98,
                 packet_id=7,
                 packet_count=3,
+                last_seen=datetime(2026, 12, 13, 13, 0, 0, tzinfo=timezone.utc),
             )
         ]
 
     monkeypatch.setattr(cli, "scan_devices", fake_scan)
-    res = runner.invoke(cli.app, ["scan", "--timeout", "5"], env={"COLUMNS": "140"})
-    assert res.exit_code == 0
-    assert "11111111-2222-3333-4444-555555555555" in res.stdout
-    assert "SBHT-103C" in res.stdout
-    assert "22.45 °C" in res.stdout
-    assert "98%" in res.stdout
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: False)
 
-    async def fake_empty(timeout: float = 10.0) -> list[ScannedDevice]:
+    res = runner.invoke(cli.app, ["scan", "--timeout", "5"], env={"COLUMNS": "80"})
+    assert res.exit_code == 0
+    assert captured == {"timeout": 5.0, "stop_after": None}
+    payload = json.loads(res.stdout)
+    assert payload["schema_version"] == 1
+    assert payload["command"] == "scan"
+    assert payload["ok"] is True
+    assert payload["stopped_early"] is False
+    assert payload["device_count"] == 1
+    assert payload["devices"][0]["uuid"] == "11111111-2222-3333-4444-555555555555"
+    assert payload["devices"][0]["temperature_c"] == pytest.approx(22.45)
+
+    async def fake_empty(
+        timeout: float = 10.0,
+        *,
+        stop_after: int | None = None,
+        on_update: Any = None,
+    ) -> list[ScannedDevice]:
         return []
 
     monkeypatch.setattr(cli, "scan_devices", fake_empty)
     empty_res = runner.invoke(cli.app, ["scan"])
     assert empty_res.exit_code == 0
-    assert "No BTHome (0xFCD2) devices detected" in empty_res.stdout
+    empty_payload = json.loads(empty_res.stdout)
+    assert empty_payload["ok"] is True
+    assert empty_payload["device_count"] == 0
+    assert empty_payload["devices"] == []
+
+
+def test_scan_command_tty_responsive_cards_and_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    sample = ScannedDevice(
+        uuid="11111111-2222-3333-4444-555555555555",
+        name="SBHT-103C",
+        rssi=-61,
+        temperature=22.45,
+        humidity=49.5,
+        illuminance=None,
+        battery=98,
+        packet_id=7,
+        packet_count=3,
+    )
+
+    async def fake_scan(
+        timeout: float = 10.0,
+        *,
+        stop_after: int | None = None,
+        on_update: Any = None,
+    ) -> list[ScannedDevice]:
+        return [sample]
+
+    monkeypatch.setattr(cli, "scan_devices", fake_scan)
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: True)
+
+    # Narrow TTY (80 cols) -> cards layout, UUID completely untruncated
+    monkeypatch.setattr(cli, "_terminal_width", lambda: 80)
+    narrow = runner.invoke(cli.app, ["scan"])
+    assert narrow.exit_code == 0
+    assert "11111111-2222-3333-4444-555555555555" in narrow.stdout
+    assert "SBHT-103C" in narrow.stdout
+    assert "Temp: 22.45 °C" in narrow.stdout
+    assert "…" not in narrow.stdout
+
+    # Wide TTY (140 cols) -> table layout, UUID completely untruncated
+    monkeypatch.setattr(cli, "_terminal_width", lambda: 140)
+    wide = runner.invoke(cli.app, ["scan"])
+    assert wide.exit_code == 0
+    assert "11111111-2222-3333-4444-555555555555" in wide.stdout
+    assert "CoreBluetooth UUID" in wide.stdout
+    assert "22.45 °C" in wide.stdout
+    assert "98%" in wide.stdout
+
+    # Empty state in human mode reports helpful guidance
+    async def fake_empty(
+        timeout: float = 10.0,
+        *,
+        stop_after: int | None = None,
+        on_update: Any = None,
+    ) -> list[ScannedDevice]:
+        return []
+
+    monkeypatch.setattr(cli, "scan_devices", fake_empty)
+    empty_res = runner.invoke(cli.app, ["scan", "--format", "cards"])
+    assert empty_res.exit_code == 0
+    assert "No BTHome (0xFCD2) devices detected" in empty_res.output
+
+
+def test_scan_command_jsonl_tsv_uuids_and_early_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen_stop: list[int | None] = []
+    sample = ScannedDevice(
+        uuid="11111111-2222-3333-4444-555555555555",
+        name="SBHT-103C",
+        rssi=-61,
+        temperature=22.45,
+        humidity=49.5,
+        battery=98,
+        packet_id=7,
+        packet_count=1,
+        last_seen=datetime(2026, 12, 13, 13, 0, 0, tzinfo=timezone.utc),
+    )
+    reading = BTHomeReading(
+        uuid=sample.uuid,
+        name=sample.name,
+        rssi=sample.rssi,
+        timestamp=1.0,
+        seen_at=sample.last_seen,
+        temperature=sample.temperature,
+        humidity=sample.humidity,
+        battery=sample.battery,
+        packet_id=sample.packet_id,
+    )
+
+    async def fake_scan(
+        timeout: float = 10.0,
+        *,
+        stop_after: int | None = None,
+        on_update: Any = None,
+    ) -> list[ScannedDevice]:
+        seen_stop.append(stop_after)
+        if on_update is not None:
+            on_update("discovered", sample, reading)
+        return [sample]
+
+    monkeypatch.setattr(cli, "scan_devices", fake_scan)
+
+    # Streaming JSONL with --first
+    res_jsonl = runner.invoke(cli.app, ["scan", "--format", "jsonl", "--first"])
+    assert res_jsonl.exit_code == 0
+    assert seen_stop[-1] == 1
+    lines = [json.loads(line) for line in res_jsonl.stdout.strip().splitlines()]
+    assert len(lines) == 2
+    assert lines[0]["event"] == "discovered"
+    assert lines[0]["uuid"] == sample.uuid
+    assert lines[1]["event"] == "complete"
+    assert lines[1]["stopped_early"] is True
+    assert lines[1]["device_count"] == 1
+
+    # TSV output
+    res_tsv = runner.invoke(cli.app, ["scan", "--format", "tsv", "--stop-after", "2"])
+    assert res_tsv.exit_code == 0
+    assert seen_stop[-1] == 2
+    tsv_lines = res_tsv.stdout.strip().splitlines()
+    assert len(tsv_lines) == 2
+    assert tsv_lines[0].startswith("UUID\tNAME\t")
+    assert tsv_lines[1].startswith(f"{sample.uuid}\tSBHT-103C\t22.45\t")
+
+    # UUIDs output
+    res_uuids = runner.invoke(cli.app, ["scan", "--format", "uuids"])
+    assert res_uuids.exit_code == 0
+    assert res_uuids.stdout.strip() == sample.uuid
+
+    # Conflicting --first and --stop-after > 1 fails with exit code 2
+    res_conflict = runner.invoke(cli.app, ["scan", "--format", "json", "--first", "--stop-after", "3"])
+    assert res_conflict.exit_code == 2
+    err_payload = json.loads(res_conflict.stderr if hasattr(res_conflict, "stderr") and res_conflict.stderr else res_conflict.output)
+    assert err_payload["ok"] is False
+    assert err_payload["error"]["type"] == "ValueError"
+
+
+def test_scan_ble_error_emits_structured_json_in_json_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_fail(
+        timeout: float = 10.0,
+        *,
+        stop_after: int | None = None,
+        on_update: Any = None,
+    ) -> list[ScannedDevice]:
+        raise BleakError("Bluetooth is unsupported")
+
+    monkeypatch.setattr(cli, "scan_devices", fake_fail)
+
+    res_json = runner.invoke(cli.app, ["scan", "--format", "json"])
+    assert res_json.exit_code == 1
+    err_raw = res_json.stderr if hasattr(res_json, "stderr") and res_json.stderr else res_json.output
+    err = json.loads(err_raw)
+    assert err["schema_version"] == 1
+    assert err["command"] == "scan"
+    assert err["ok"] is False
+    assert err["error"]["type"] == "BleakError"
+    assert "Bluetooth is unsupported" in err["error"]["message"]
+    assert len(err["error"]["hints"]) >= 1
+
+    res_human = runner.invoke(cli.app, ["scan", "--format", "cards"])
+    assert res_human.exit_code == 1
+    assert "Bluetooth Error" in res_human.output
 
 
 def test_inspect_command_prompts_and_displays_settings(monkeypatch: pytest.MonkeyPatch) -> None:

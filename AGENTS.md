@@ -8,7 +8,8 @@ The project uses a `src/` layout managed by `uv`:
 
 - `src/shelly_ctl/data/sbht_103c.yaml` — Declarative GATT characteristic registry for `SBHT-103C` (UUIDs, integer types, little-endian `struct` formats, read/write permissions, scaling factors, enum labels). Loaded via `importlib.resources` so it works identically in editable installs and built wheels.
 - `src/shelly_ctl/gatt.py` — Loads the YAML registry into frozen `CharacteristicSpec` dataclasses, implements validated little-endian `struct` encoders/decoders and value formatters, and provides async `BleakClient` read/write helpers (`inspect_device`, `sync_device_time`, `write_settings`).
-- `src/shelly_ctl/scanner.py` — Passive BLE scanner for BTHome v2 (`0xFCD2` / `0000fcd2-0000-1000-8000-00805f9b34fb`) advertisements decoded with `bthome-ble` + `habluetooth.BluetoothServiceInfoBleak`, plus RSSI and packet-cadence statistics computation (`scan_devices`, `monitor_device`, `compute_monitor_stats`).
+- `src/shelly_ctl/scanner.py` — Passive BLE scanner for BTHome v2 (`0xFCD2` / `0000fcd2-0000-1000-8000-00805f9b34fb`) advertisements decoded with `bthome-ble` + `habluetooth.BluetoothServiceInfoBleak`, plus RSSI and packet-cadence statistics computation (`scan_devices`, `monitor_device`, `compute_monitor_stats`). Supports `stop_after`, `on_update` hooks, and PyObjC-safe type coercion for CoreBluetooth.
+- `src/shelly_ctl/output.py` — TTY- and width-aware format resolution (`ScanFormat`), non-truncating Rich table/card renderers, and machine-readable serializers (`json` versioned envelope, streaming `jsonl`, `tsv`, `uuids`, and structured JSON errors).
 - `src/shelly_ctl/cli.py` — Typer CLI application (`shelly-ctl = "shelly_ctl.cli:app"`) and Rich table/panel rendering for `scan`, `inspect`, `sync-time`, `set-units`, `config`, and `monitor`.
 - `tests/` — Unit tests covering GATT codecs, YAML schema integrity, BTHome v2 decoding, monitor statistics, mocked async `BleakClient`/`BleakScanner` flows, and Typer CLI invocation.
 
@@ -27,6 +28,7 @@ uv add --dev <package>
 # Run the CLI
 uv run shelly-ctl --help
 uv run shelly-ctl scan --timeout 10
+uv run shelly-ctl scan --timeout 120 --first --format json
 uv run shelly-ctl inspect <COREBLUETOOTH-UUID>
 uv run shelly-ctl sync-time <COREBLUETOOTH-UUID> --format 24h
 uv run shelly-ctl set-units <COREBLUETOOTH-UUID> c
@@ -43,7 +45,7 @@ uv run pytest
 2. **Connectable Setup-Mode Window**: Battery-powered Shelly BLU devices sleep between BTHome v2 broadcasts and reject GATT connections during normal operation. To connect (`inspect`, `sync-time`, `set-units`, `config`), press the physical button on the `SBHT-103C` **once** so the e-paper display shows `SEt`; this opens a ~3-minute connectable window. By default, GATT commands prompt the user to confirm `SEt` before connecting (pass `-y` / `--yes` to skip for scripts).
 3. **macOS Bluetooth Permissions**: The terminal application running `uv run shelly-ctl` must be granted Bluetooth access under **System Settings → Privacy & Security → Bluetooth**.
 4. **Advertisement Bursts & `packet_id`**: Shelly BLU devices transmit short bursts of repeated frames per measurement event, sharing the same BTHome v2 `packet_id`. `scanner.py` uses a fresh `BTHomeBluetoothDeviceData` instance per advertisement to decode every frame and separately tracks both total received packets and unique broadcasts (distinct `packet_id` transitions).
-5. **`bthome-ble` Service Info Requirement**: `bthome-ble` 3.x reads `service_info.time` during `_parse_bthome()`, so `scanner.py` constructs `habluetooth.BluetoothServiceInfoBleak` (which provides `time: float`) rather than the minimal `BluetoothServiceInfo`.
+5. **`bthome-ble` Service Info Requirement & PyObjC Type Coercion**: `bthome-ble` 3.x reads `service_info.time` during `_parse_bthome()`, so `scanner.py` constructs `habluetooth.BluetoothServiceInfoBleak` (which provides `time: float`) rather than the minimal `BluetoothServiceInfo`. Because macOS CoreBluetooth (PyObjC) can pass `str`/`int` subclasses (`objc.pyobjc_unicode`, `NSNumber`) that Cython-compiled `habluetooth` rejects, `decode_bthome_advertisement()` coerces all primitive fields to exact Python `str`/`int`/`bytes`/`float` types.
 6. **macOS iCloud Drive & `UF_HIDDEN` `.pth` Caveat**: On Python 3.12+ on macOS, `site.py` skips `.pth` files that carry the `UF_HIDDEN` flag. If a repository lives inside an iCloud-synced folder (`~/Documents` or `~/Desktop`), iCloud Drive periodically re-applies `UF_HIDDEN` to `.venv` and `.git`, breaking editable installs (`ModuleNotFoundError: No module named 'shelly_ctl'`). Keep the repo in a non-iCloud directory such as `~/Developer/shelly-ctl` (or set `UV_PROJECT_ENVIRONMENT` to a path outside iCloud).
 
 ## Byte-Packing Conventions

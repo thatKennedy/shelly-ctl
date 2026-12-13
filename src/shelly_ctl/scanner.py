@@ -249,15 +249,23 @@ def compute_monitor_stats(
 async def scan_devices(
     timeout: float = 10.0,
     *,
+    stop_after: int | None = None,
+    on_update: Callable[[str, ScannedDevice, BTHomeReading], None] | None = None,
     scanner_factory: Callable[..., Any] = BleakScanner,
 ) -> list[ScannedDevice]:
-    """Passively scan for Shelly BLU / BTHome v2 advertisements for `timeout` seconds."""
+    """Passively scan for Shelly BLU / BTHome v2 advertisements for up to `timeout` seconds."""
     if timeout <= 0:
         raise ValueError("Scan timeout must be greater than 0")
+    if stop_after is not None and stop_after < 1:
+        raise ValueError("stop_after must be at least 1")
 
     discovered: dict[str, ScannedDevice] = {}
+    stop_event = asyncio.Event()
 
     def _on_detection(device: BLEDevice, advertisement_data: AdvertisementData) -> None:
+        if stop_event.is_set():
+            return
+
         reading = decode_bthome_advertisement(device, advertisement_data)
         if reading is None:
             return
@@ -265,7 +273,8 @@ async def scan_devices(
         key = reading.uuid.upper()
         existing = discovered.get(key)
         if existing is None:
-            discovered[key] = ScannedDevice(
+            event = "discovered"
+            scanned = ScannedDevice(
                 uuid=reading.uuid,
                 name=reading.name,
                 rssi=reading.rssi,
@@ -278,7 +287,9 @@ async def scan_devices(
                 last_seen=reading.seen_at,
                 packet_count=1,
             )
+            discovered[key] = scanned
         else:
+            event = "updated"
             existing.rssi = reading.rssi
             existing.last_seen = reading.seen_at
             existing.packet_count += 1
@@ -295,9 +306,23 @@ async def scan_devices(
             if reading.packet_id is not None:
                 existing.packet_id = reading.packet_id
             existing.encrypted = existing.encrypted or reading.encrypted
+            scanned = existing
 
-    async with scanner_factory(detection_callback=_on_detection):
-        await asyncio.sleep(timeout)
+        if on_update is not None:
+            on_update(event, scanned, reading)
+
+        if stop_after is not None and len(discovered) >= stop_after:
+            stop_event.set()
+
+    try:
+        async with scanner_factory(detection_callback=_on_detection):
+            if not stop_event.is_set():
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=timeout)
+                except asyncio.TimeoutError:
+                    pass
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        pass
 
     return sorted(discovered.values(), key=lambda d: d.rssi, reverse=True)
 

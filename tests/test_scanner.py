@@ -290,3 +290,80 @@ async def test_monitor_device_filters_target_uuid_case_insensitively() -> None:
     assert stats.rssi_min == -64
     assert stats.rssi_max == -60
     assert len(seen_callbacks) == 2
+
+
+async def test_scan_devices_stop_after_and_on_update_callbacks() -> None:
+    events = [
+        _make_ble_pair(
+            "DEV-1",
+            "SBHT-103C",
+            -60,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=1, temp_centi=2100)},
+        ),
+        _make_ble_pair(
+            "DEV-1",
+            "SBHT-103C",
+            -58,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=2, temp_centi=2110)},
+        ),
+        _make_ble_pair(
+            "DEV-2",
+            "SBHT-103C",
+            -70,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=1, temp_centi=1900)},
+        ),
+        _make_ble_pair(
+            "DEV-3",
+            "SBHT-103C",
+            -50,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=1, temp_centi=2300)},
+        ),
+    ]
+
+    def factory(*, detection_callback: Callable[[BLEDevice, AdvertisementData], None]) -> FakeBleakScanner:
+        return FakeBleakScanner(events, detection_callback)
+
+    # stop_after=2 should receive DEV-1 (discovered + updated) and DEV-2 (discovered), then stop before DEV-3
+    seen_events: list[tuple[str, str, int]] = []
+
+    def on_update(event: str, dev: Any, _reading: BTHomeReading) -> None:
+        seen_events.append((event, dev.uuid, dev.packet_count))
+
+    devices = await scan_devices(
+        timeout=30.0,
+        stop_after=2,
+        on_update=on_update,
+        scanner_factory=factory,
+    )
+    assert [d.uuid for d in devices] == ["DEV-1", "DEV-2"]
+    assert seen_events == [
+        ("discovered", "DEV-1", 1),
+        ("updated", "DEV-1", 2),
+        ("discovered", "DEV-2", 1),
+    ]
+
+    with pytest.raises(ValueError, match="stop_after"):
+        await scan_devices(timeout=1.0, stop_after=0, scanner_factory=factory)
+
+
+async def test_scan_devices_returns_partial_results_on_interrupt() -> None:
+    events = [
+        _make_ble_pair(
+            "PARTIAL-UUID",
+            "SBHT-103C",
+            -65,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=3, temp_centi=2200)},
+        ),
+    ]
+
+    class InterruptingScanner(FakeBleakScanner):
+        async def __aenter__(self) -> InterruptingScanner:
+            await super().__aenter__()
+            raise KeyboardInterrupt()
+
+    def factory(*, detection_callback: Callable[[BLEDevice, AdvertisementData], None]) -> InterruptingScanner:
+        return InterruptingScanner(events, detection_callback)
+
+    devices = await scan_devices(timeout=30.0, scanner_factory=factory)
+    assert len(devices) == 1
+    assert devices[0].uuid == "PARTIAL-UUID"
