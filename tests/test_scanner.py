@@ -1,0 +1,259 @@
+"""Unit tests for BTHome v2 advertisement decoding, scanning, and RSSI/cadence monitoring."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timezone
+from typing import Any
+
+from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
+import pytest
+
+from shelly_ctl.scanner import (
+    BTHOME_SERVICE_UUID,
+    BTHomeReading,
+    compute_monitor_stats,
+    decode_bthome_advertisement,
+    monitor_device,
+    scan_devices,
+)
+
+
+def _make_bthome_v2_payload(
+    *,
+    packet_id: int = 9,
+    battery: int = 100,
+    temp_centi: int = 2506,
+    humidity_centi: int = 5055,
+    illuminance_centi: int = 1346067,
+) -> bytes:
+    """Build an unencrypted BTHome v2 payload (0x40 header + standard sensor objects)."""
+    return (
+        bytes([0x40])
+        + bytes([0x00, packet_id & 0xFF])
+        + bytes([0x01, battery & 0xFF])
+        + bytes([0x02]) + temp_centi.to_bytes(2, "little", signed=True)
+        + bytes([0x03]) + humidity_centi.to_bytes(2, "little", signed=False)
+        + bytes([0x05]) + illuminance_centi.to_bytes(3, "little", signed=False)
+    )
+
+
+def _make_ble_pair(
+    address: str,
+    name: str,
+    rssi: int,
+    service_data: dict[str, bytes],
+) -> tuple[BLEDevice, AdvertisementData]:
+    device = BLEDevice(address, name, None)
+    adv = AdvertisementData(
+        local_name=name,
+        manufacturer_data={},
+        service_data=service_data,
+        service_uuids=list(service_data.keys()),
+        tx_power=None,
+        rssi=rssi,
+        platform_data=(),
+    )
+    return device, adv
+
+
+def test_decode_bthome_v2_unencrypted_payload() -> None:
+    payload = _make_bthome_v2_payload(
+        packet_id=42,
+        battery=95,
+        temp_centi=2235,
+        humidity_centi=4820,
+        illuminance_centi=31250,
+    )
+    device, adv = _make_ble_pair(
+        "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        "SBHT-103C",
+        -61,
+        {BTHOME_SERVICE_UUID: payload},
+    )
+
+    reading = decode_bthome_advertisement(device, adv, timestamp=100.0)
+    assert reading is not None
+    assert reading.uuid == "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+    assert reading.name == "SBHT-103C"
+    assert reading.rssi == -61
+    assert reading.encrypted is False
+    assert reading.packet_id == 42
+    assert reading.battery == 95
+    assert reading.temperature == pytest.approx(22.35)
+    assert reading.humidity == pytest.approx(48.20)
+    assert reading.illuminance == pytest.approx(312.50)
+
+
+def test_decode_bthome_accepts_short_fcd2_key() -> None:
+    payload = _make_bthome_v2_payload(packet_id=1, battery=88, temp_centi=1950)
+    device, adv = _make_ble_pair(
+        "11111111-2222-3333-4444-555555555555",
+        "SBHT-103C",
+        -72,
+        {"fcd2": payload},
+    )
+    reading = decode_bthome_advertisement(device, adv, timestamp=50.0)
+    assert reading is not None
+    assert reading.battery == 88
+    assert reading.temperature == pytest.approx(19.50)
+
+
+def test_decode_bthome_encrypted_and_non_bthome() -> None:
+    # Encrypted BTHome v2 header byte has bit 0 set (0x41)
+    enc_payload = bytes([0x41, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B])
+    dev, adv = _make_ble_pair("ENC-UUID", "SBHT-103C", -68, {BTHOME_SERVICE_UUID: enc_payload})
+    reading = decode_bthome_advertisement(dev, adv, timestamp=10.0)
+    assert reading is not None
+    assert reading.encrypted is True
+    assert reading.temperature is None
+
+    # Non-BTHome service UUID should be ignored
+    other_dev, other_adv = _make_ble_pair(
+        "OTHER-UUID",
+        "Random Speaker",
+        -50,
+        {"0000180f-0000-1000-8000-00805f9b34fb": b"\x64"},
+    )
+    assert decode_bthome_advertisement(other_dev, other_adv) is None
+
+
+def test_compute_monitor_stats_empty_single_and_bursts() -> None:
+    empty = compute_monitor_stats("UUID-1", [], duration=10.0)
+    assert empty.packet_count == 0
+    assert empty.rssi_avg is None
+    assert empty.interval_avg is None
+
+    now = datetime.now(timezone.utc)
+    one = compute_monitor_stats(
+        "UUID-1",
+        [BTHomeReading("UUID-1", "SBHT-103C", -65, 10.0, now, temperature=21.0, packet_id=1)],
+        duration=10.0,
+    )
+    assert one.packet_count == 1
+    assert one.unique_packet_count == 1
+    assert one.rssi_min == -65
+    assert one.rssi_avg == -65.0
+    assert one.rssi_max == -65
+    assert one.interval_avg is None
+
+    # 4 packets: packet_id 1 (t=10.0, t=10.5), packet_id 2 (t=20.0), packet_id 3 (t=30.0)
+    readings = [
+        BTHomeReading("UUID-1", "SBHT-103C", -60, 10.0, now, temperature=21.0, packet_id=1),
+        BTHomeReading("UUID-1", "SBHT-103C", -64, 10.5, now, temperature=21.0, packet_id=1),
+        BTHomeReading("UUID-1", "SBHT-103C", -70, 20.0, now, temperature=21.2, packet_id=2),
+        BTHomeReading("UUID-1", "SBHT-103C", -66, 30.0, now, temperature=21.3, packet_id=3),
+    ]
+    stats = compute_monitor_stats("UUID-1", readings, duration=30.0)
+    assert stats.packet_count == 4
+    assert stats.unique_packet_count == 3
+    assert stats.rssi_min == -70
+    assert stats.rssi_max == -60
+    assert stats.rssi_avg == pytest.approx(-65.0)
+    assert stats.interval_min == pytest.approx(0.5)
+    assert stats.interval_max == pytest.approx(10.0)
+    assert stats.interval_avg == pytest.approx((0.5 + 9.5 + 10.0) / 3.0)
+    assert stats.unique_interval_avg == pytest.approx(10.0)
+    assert stats.latest_reading is not None
+    assert stats.latest_reading.temperature == pytest.approx(21.3)
+
+
+class FakeBleakScanner:
+    """Fake BleakScanner that invokes detection_callback with scripted advertisements."""
+
+    def __init__(
+        self,
+        events: list[tuple[BLEDevice, AdvertisementData]],
+        detection_callback: Callable[[BLEDevice, AdvertisementData], None],
+    ) -> None:
+        self._events = events
+        self._callback = detection_callback
+
+    async def __aenter__(self) -> FakeBleakScanner:
+        for dev, adv in self._events:
+            self._callback(dev, adv)
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+
+async def test_scan_devices_aggregates_and_sorts_by_rssi() -> None:
+    events = [
+        _make_ble_pair(
+            "WEAK-UUID",
+            "SBHT-103C",
+            -82,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=1, temp_centi=2000)},
+        ),
+        _make_ble_pair(
+            "STRONG-UUID",
+            "SBHT-103C",
+            -55,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=5, temp_centi=2350)},
+        ),
+        _make_ble_pair(
+            "STRONG-UUID",
+            "SBHT-103C",
+            -53,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=6, temp_centi=2360)},
+        ),
+        _make_ble_pair(
+            "IGNORED-UUID",
+            "Not BTHome",
+            -40,
+            {"0000180a-0000-1000-8000-00805f9b34fb": b"\x00"},
+        ),
+    ]
+
+    def factory(*, detection_callback: Callable[[BLEDevice, AdvertisementData], None]) -> FakeBleakScanner:
+        return FakeBleakScanner(events, detection_callback)
+
+    devices = await scan_devices(timeout=0.01, scanner_factory=factory)
+    assert len(devices) == 2
+    assert devices[0].uuid == "STRONG-UUID"
+    assert devices[0].rssi == -53
+    assert devices[0].packet_count == 2
+    assert devices[0].temperature == pytest.approx(23.60)
+    assert devices[1].uuid == "WEAK-UUID"
+    assert devices[1].packet_count == 1
+
+
+async def test_monitor_device_filters_target_uuid_case_insensitively() -> None:
+    events = [
+        _make_ble_pair(
+            "aa11-bb22",
+            "SBHT-103C",
+            -60,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=1, temp_centi=2200)},
+        ),
+        _make_ble_pair(
+            "OTHER-UUID",
+            "SBHT-103C",
+            -45,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=9, temp_centi=1800)},
+        ),
+        _make_ble_pair(
+            "AA11-BB22",
+            "SBHT-103C",
+            -64,
+            {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=2, temp_centi=2210)},
+        ),
+    ]
+
+    def factory(*, detection_callback: Callable[[BLEDevice, AdvertisementData], None]) -> FakeBleakScanner:
+        return FakeBleakScanner(events, detection_callback)
+
+    seen_callbacks: list[BTHomeReading] = []
+    stats = await monitor_device(
+        "AA11-BB22",
+        duration=0.01,
+        on_packet=seen_callbacks.append,
+        scanner_factory=factory,
+    )
+    assert stats.packet_count == 2
+    assert stats.unique_packet_count == 2
+    assert stats.rssi_min == -64
+    assert stats.rssi_max == -60
+    assert len(seen_callbacks) == 2

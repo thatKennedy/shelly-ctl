@@ -1,0 +1,142 @@
+model: SBHT-103C
+name: Shelly BLU H&T Display ZB
+skus:
+  - ean: "3800238073121"
+    variant: White
+
+characteristics:
+  temp_units:
+    name: Temp Units
+    uuid: "8645a7a9-6bb6-41fa-a120-4034629c2519"
+    type: uint8
+    struct_format: "<B"
+    writable: true
+    scale: 1
+    unit: null
+    category: config
+    values:
+      0: "Celsius (°C)"
+      1: "Fahrenheit (°F)"
+    description: "Display temperature unit (0=C, 1=F)"
+
+  unix_time:
+    name: UNIX Time
+    uuid: "d56a3410-115e-41d1-945b-3a7f189966a1"
+    type: uint32
+    struct_format: "<I"
+    writable: true
+    scale: 1
+    unit: "s"
+    category: config
+    description: "UTC epoch timestamp in seconds (uint32 little-endian)"
+
+  utc_offset:
+    name: UTC Offset
+    uuid: "08b83239-6f5e-4412-892d-81e59224716e"
+    type: int16
+    struct_format: "<h"
+    writable: true
+    scale: 1
+    unit: "min"
+    category: config
+    description: "Timezone offset from UTC in minutes (int16 little-endian)"
+
+  clock_format:
+    name: Clock Format
+    uuid: "a9e33a3f-0396-41e5-a7c4-30511ffba2ad"
+    type: uint8
+    struct_format: "<B"
+    writable: true
+    scale: 1
+    unit: null
+    category: config
+    values:
+      0: "24h"
+      1: "12h"
+    description: "Clock display format (0=24h, 1=12h)"
+
+  invert_display:
+    name: Invert Display
+    uuid: "611723f5-53dd-4289-888a-7523db56bb59"
+    type: uint8
+    struct_format: "<B"
+    writable: true
+    scale: 1
+    unit: null
+    category: config
+    values:
+      0: "Normal"
+      1: "Inverted"
+    description: "E-paper display polarity (0=normal, 1=inverted)"
+
+  power_saver:
+    name: Power Saver
+    uuid: "ca9d7a88-2ad3-4940-9b8b-75558d08a3b0"
+    type: uint8
+    struct_format: "<B"
+    writable: true
+    scale: 1
+    unit: null
+    category: config
+    values:
+      0: "Off"
+      1: "On"
+    description: "Power saver e-paper update mode (0=off, 1=on)"
+
+  temp_offset:
+    name: Temp Offset
+    uuid: "0de178e5-a95d-4988-b042-7145d540a000"
+    type: int16
+    struct_format: "<h"
+    writable: true
+    scale: 0.1
+    unit: "°C"
+    category: config
+    description: "Temperature calibration offset in 0.1°C increments (int16 little-endian)"
+
+  humidity_offset:
+    name: Humidity Offset
+    uuid: "0de178e5-a95d-4988-b042-7145d540a002"
+    type: int16
+    struct_format: "<h"
+    writable: true
+    scale: 1
+    unit: "%RH"
+    category: config
+    description: "Relative humidity calibration offset in 1% increments (int16 little-endian)"
+
+  zigbee_enable:
+    name: Zigbee Enable
+    uuid: "68348d04-f62c-435d-b075-cc54b9f049cc"
+    type: uint8
+    struct_format: "<B"
+    writable: true
+    scale: 1
+    unit: null
+    category: config
+    values:
+      0: "Off"
+      1: "On"
+    description: "Zigbee 3.0 radio enable flag (0=off, 1=on)"
+
+  battery_cell_1:
+    name: Battery Cell 1
+    uuid: "8f8e2438-535d-478d-af0f-c3692c3c1bb1"
+    type: uint16
+    struct_format: "<H"
+    writable: false
+    scale: 0.01
+    unit: "V"
+    category: battery
+    description: "Coin cell 1 voltage in 0.01V increments (uint16 little-endian, read-only)"
+
+  battery_cell_2:
+    name: Battery Cell 2
+    uuid: "8f8e2438-535d-478d-af0f-c3692c3c1bb2"
+    type: uint16
+    struct_format: "<H"
+    writable: false
+    scale: 0.01
+    unit: "V"
+    category: battery
+    description: "Coin cell 2 voltage in 0.01V increments (uint16 little-endian, read-only)"

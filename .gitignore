@@ -1,0 +1,16 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+dist/
+build/
+*.egg-info/
+
+# Tests / tools
+.pytest_cache/
+.coverage
+htmlcov/
+
+# macOS
+.DS_Store

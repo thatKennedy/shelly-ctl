@@ -1,0 +1,113 @@
+# shelly-ctl
+
+A macOS Python CLI for discovering, monitoring, diagnosing, and configuring **Shelly BLU** Bluetooth Low Energy devices—starting with the **Shelly BLU H&T Display ZB** (`SBHT-103C`, including the White colorway SKU EAN `3800238073121`).
+
+## Features
+
+- **Passive BTHome v2 Scanning (`0xFCD2`)**: Discover nearby Shelly BLU devices and decode temperature, humidity, illuminance (lux), battery percentage, packet ID, and RSSI.
+- **GATT Diagnostics (`inspect`)**: Read all `SBHT-103C` configuration characteristics plus individual coin-cell voltages (`0.01 V` resolution) and cell voltage delta.
+- **Clock & Timezone Sync (`sync-time`)**: Sync local system UTC epoch, local timezone UTC offset (minutes), and optional `12h`/`24h` clock format.
+- **Display & Radio Configuration (`set-units`, `config`)**: Toggle °C/°F units, inverted e-paper display, power-saver mode, and the Zigbee 3.0 radio.
+- **Signal & Cadence Monitor (`monitor`)**: Passively track a specific device UUID to inspect packet counts, unique broadcasts, min/avg/max RSSI, and broadcast intervals.
+
+## Requirements
+
+- **macOS** with Bluetooth enabled
+- **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/)
+- **Bluetooth Permission**: Grant Bluetooth access to your terminal app under **System Settings → Privacy & Security → Bluetooth**.
+
+## Setup
+
+```bash
+uv sync
+```
+
+Verify the installation:
+
+```bash
+uv run shelly-ctl --help
+```
+
+> **macOS Tip**: On Python 3.13+ on macOS, if `uv run` reports `ModuleNotFoundError: No module named 'shelly_ctl'` due to macOS setting the `UF_HIDDEN` flag on `.venv`, clear it with:
+> ```bash
+> chflags -R nohidden .venv
+> ```
+
+## Usage
+
+### 1. Discover Devices (`scan`)
+
+macOS CoreBluetooth exposes deterministic per-Mac peripheral UUIDs instead of hardware BLE MAC addresses. Run `scan` first to find your device's CoreBluetooth UUID:
+
+```bash
+uv run shelly-ctl scan --timeout 10
+```
+
+### 2. Enter Connectable Setup Mode (for GATT Commands)
+
+Battery-powered Shelly BLU devices sleep between BTHome v2 broadcasts and reject GATT connections during normal operation. Before running `inspect`, `sync-time`, `set-units`, or `config`:
+
+1. Press the physical button on the `SBHT-103C` **once**.
+2. Confirm the e-paper display shows **`SEt`** (connectable for ~3 minutes).
+
+By default, GATT commands prompt you to confirm `SEt` before connecting. Pass `-y` / `--yes` to skip the prompt in scripts.
+
+### 3. Inspect Device Settings & Coin-Cell Voltages (`inspect`)
+
+```bash
+uv run shelly-ctl inspect <COREBLUETOOTH-UUID>
+```
+
+Displays temperature unit, UNIX time, UTC offset, clock format, display inversion, power saver, temperature/humidity offsets, Zigbee radio state, and individual coin-cell voltages.
+
+### 4. Synchronize Local Time & Timezone (`sync-time`)
+
+```bash
+# Sync UTC epoch and local timezone offset (handles DST automatically)
+uv run shelly-ctl sync-time <COREBLUETOOTH-UUID>
+
+# Also set clock display format (12h or 24h)
+uv run shelly-ctl sync-time <COREBLUETOOTH-UUID> --format 24h
+```
+
+### 5. Set Temperature Units (`set-units`)
+
+```bash
+uv run shelly-ctl set-units <COREBLUETOOTH-UUID> c   # Celsius
+uv run shelly-ctl set-units <COREBLUETOOTH-UUID> f   # Fahrenheit
+```
+
+### 6. Configure Display & Radio Flags (`config`)
+
+Pass one or more flags to write in a single GATT connection:
+
+```bash
+uv run shelly-ctl config <COREBLUETOOTH-UUID> --no-invert --power-saver --zigbee
+```
+
+Available flags:
+- `--invert` / `--no-invert` — E-paper display polarity
+- `--power-saver` / `--no-power-saver` — Power-saver e-paper update mode
+- `--zigbee` / `--no-zigbee` — Zigbee 3.0 radio enable
+
+### 7. Monitor RSSI & Broadcast Cadence (`monitor`)
+
+Passively listen to BTHome v2 broadcasts from a specific CoreBluetooth UUID (press `Ctrl+C` anytime to stop early and view summary stats):
+
+```bash
+uv run shelly-ctl monitor <COREBLUETOOTH-UUID> --duration 30
+```
+
+## GATT Characteristic Reference
+
+All `SBHT-103C` GATT UUIDs, little-endian `struct` formats, scaling factors, and access permissions are defined declaratively in [`src/shelly_ctl/data/sbht_103c.yaml`](src/shelly_ctl/data/sbht_103c.yaml).
+
+## Development & Testing
+
+Run the unit test suite (fully mocked—no live Bluetooth hardware required):
+
+```bash
+uv run pytest
+```
+
+See [`AGENTS.md`](AGENTS.md) for architecture details, byte-packing conventions, and macOS CoreBluetooth caveats, and [`BACKLOG.md`](BACKLOG.md) for planned post-MVP features.
