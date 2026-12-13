@@ -28,10 +28,10 @@ Verify the installation:
 uv run shelly-ctl --help
 ```
 
-> **macOS Tip**: On Python 3.13+ on macOS, if `uv run` reports `ModuleNotFoundError: No module named 'shelly_ctl'` due to macOS setting the `UF_HIDDEN` flag on `.venv`, clear it with:
-> ```bash
-> chflags -R nohidden .venv
-> ```
+> **macOS / iCloud Drive Note**: Avoid cloning this repository inside an iCloud-synced folder (such as `~/Documents` or `~/Desktop` when Desktop & Documents Sync is enabled). iCloud Drive repeatedly applies the macOS `UF_HIDDEN` flag to dot-directories (`.venv`, `.git`) and their contents, which causes Python 3.12+ to silently skip editable `.pth` files (`ModuleNotFoundError: No module named 'shelly_ctl'`).
+>
+> - **Recommended**: Clone into a local, non-iCloud directory such as `~/Developer/shelly-ctl`.
+> - **If staying inside `~/Documents`**: Point `uv` to a virtual environment outside iCloud via `export UV_PROJECT_ENVIRONMENT="$HOME/.local/share/venvs/shelly-ctl"`.
 
 ## Usage
 

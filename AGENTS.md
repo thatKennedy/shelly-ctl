@@ -44,7 +44,7 @@ uv run pytest
 3. **macOS Bluetooth Permissions**: The terminal application running `uv run shelly-ctl` must be granted Bluetooth access under **System Settings → Privacy & Security → Bluetooth**.
 4. **Advertisement Bursts & `packet_id`**: Shelly BLU devices transmit short bursts of repeated frames per measurement event, sharing the same BTHome v2 `packet_id`. `scanner.py` uses a fresh `BTHomeBluetoothDeviceData` instance per advertisement to decode every frame and separately tracks both total received packets and unique broadcasts (distinct `packet_id` transitions).
 5. **`bthome-ble` Service Info Requirement**: `bthome-ble` 3.x reads `service_info.time` during `_parse_bthome()`, so `scanner.py` constructs `habluetooth.BluetoothServiceInfoBleak` (which provides `time: float`) rather than the minimal `BluetoothServiceInfo`.
-6. **macOS `UF_HIDDEN` `.pth` Caveat**: On Python 3.13+ on macOS, `site.py` skips `.pth` files that carry the `UF_HIDDEN` flag. If `uv run` ever fails with `ModuleNotFoundError: No module named 'shelly_ctl'` after creating `.venv`, clear the hidden flag via `chflags -R nohidden .venv`.
+6. **macOS iCloud Drive & `UF_HIDDEN` `.pth` Caveat**: On Python 3.12+ on macOS, `site.py` skips `.pth` files that carry the `UF_HIDDEN` flag. If a repository lives inside an iCloud-synced folder (`~/Documents` or `~/Desktop`), iCloud Drive periodically re-applies `UF_HIDDEN` to `.venv` and `.git`, breaking editable installs (`ModuleNotFoundError: No module named 'shelly_ctl'`). Keep the repo in a non-iCloud directory such as `~/Developer/shelly-ctl` (or set `UV_PROJECT_ENVIRONMENT` to a path outside iCloud).
 
 ## Byte-Packing Conventions
 
