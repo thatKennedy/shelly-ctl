@@ -188,3 +188,58 @@ async def test_gatt_inspect_and_write_emit_structured_log_events(tmp_path: Path)
     raw_lines = log_path.read_text(encoding="utf-8").strip().splitlines()
     for line in raw_lines:
         assert isinstance(json.loads(line), dict)
+
+
+async def test_gatt_write_logs_verify_and_mismatch_warnings(tmp_path: Path) -> None:
+    log_path = tmp_path / "verify.jsonl"
+    configure_logging(interface="cli", command="sync-time", log_file=log_path, level="INFO")
+
+    specs = load_characteristics()
+    # Simulate a device where temp_units persists, but unix_time silently stays 960s behind (16 min)
+    stale_epoch = 1797268000
+    target_epoch = 1797268960
+    store = {
+        specs["temp_units"].uuid: b"\x00",
+        specs["unix_time"].uuid: stale_epoch.to_bytes(4, "little"),
+    }
+
+    class StubbornClient:
+        def __init__(self, _target: Any, *, timeout: float = 30.0) -> None:
+            pass
+
+        async def __aenter__(self) -> StubbornClient:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        async def read_gatt_char(self, char_uuid: str) -> bytearray:
+            return bytearray(store[char_uuid])
+
+        async def write_gatt_char(self, char_uuid: str, data: bytes, response: bool = True) -> None:
+            if char_uuid == specs["temp_units"].uuid:
+                store[char_uuid] = bytes(data)
+            # unix_time intentionally ignored to simulate silent firmware rejection
+
+    await write_settings(
+        "UUID-1",
+        {"temp_units": 1, "unix_time": target_epoch},
+        settle_seconds=0.0,
+        client_factory=StubbornClient,
+    )
+
+    entries = read_recent_logs(log_path, tail=50)
+    verify_events = [e for e in entries if e["event"] == "gatt.write.verify"]
+    mismatch_events = [e for e in entries if e["event"] == "gatt.write.mismatch"]
+
+    assert len(verify_events) == 1
+    assert verify_events[0]["data"]["key"] == "temp_units"
+    assert verify_events[0]["data"]["before_hex"] == "00"
+    assert verify_events[0]["data"]["after_hex"] == "01"
+    assert verify_events[0]["data"]["matched"] is True
+
+    assert len(mismatch_events) == 1
+    assert mismatch_events[0]["level"] == "WARNING"
+    assert mismatch_events[0]["data"]["key"] == "unix_time"
+    assert mismatch_events[0]["data"]["clock_delta_s"] == -960
+    assert mismatch_events[0]["data"]["matched"] is False

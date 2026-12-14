@@ -99,12 +99,15 @@ Displays temperature unit, UNIX time, UTC offset, clock format, display inversio
 ### 4. Synchronize Local Time & Timezone (`sync-time`)
 
 ```bash
-# Sync UTC epoch and local timezone offset (handles DST automatically)
+# Sync UTC epoch and local timezone offset (handles DST & v1.1.x firmware automatically)
 uv run shelly-ctl sync-time <COREBLUETOOTH-UUID>
 
-# Also set clock display format (12h or 24h)
+# Also set clock display format (12h or 24h) or force timezone mode
 uv run shelly-ctl sync-time <COREBLUETOOTH-UUID> --format 24h
+uv run shelly-ctl sync-time <COREBLUETOOTH-UUID> --tz-mode local-epoch
 ```
+
+> **Firmware `v1.1.x` Note**: On `SBHT-103C` firmware `< 1.2.0` (e.g. `v1.1.9`), the firmware interprets negative `int16` `utc_offset` values as unsigned `uint16` (shifting a 12-hour clock forward by +16 minutes and the date by +45 days). By default (`--tz-mode auto`), `shelly-ctl` reads firmware revision (`2A26`) over the same BLE connection and automatically bakes negative offsets into `unix_time` with `utc_offset = 0`.
 
 ### 5. Set Temperature Units (`set-units`)
 

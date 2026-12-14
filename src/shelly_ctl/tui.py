@@ -560,6 +560,10 @@ class ShellyTuiApp(App[None]):
                     spec = self._specs[key]
                     lines.append(f"[bold]{spec.name}:[/bold] {format_value(spec, inspected.values[key])}")
 
+            if inspected.diagnostics:
+                diag_parts = [f"{k}={v}" for k, v in inspected.diagnostics.items()]
+                lines.append(f"[dim]Diagnostics: {', '.join(diag_parts)}[/dim]")
+
             if inspected.errors:
                 err_keys = ", ".join(inspected.errors.keys())
                 lines.append(f"[yellow]Partial read errors: {err_keys}[/yellow]")
@@ -833,7 +837,12 @@ class ShellyTuiApp(App[None]):
                 for k, v in written.items()
                 if k in self._specs
             )
-            self._log(f"[green]Time synced on {uuid}:[/green] {summary}")
+            local_off = datetime.now().astimezone().utcoffset()
+            local_off_min = int(round(local_off.total_seconds() / 60)) if local_off else 0
+            note = ""
+            if written.get("utc_offset") == 0 and local_off_min < 0:
+                note = " [dim](v1.1.x local-epoch workaround applied)[/dim]"
+            self._log(f"[green]Time synced on {uuid}:[/green] {summary}{note}")
             self._set_status("Idle (time synced)")
         except (BleakError, TimeoutError, OSError, PermissionError, ValueError) as exc:
             self._log_ble_error("Sync Time", exc, gatt=True)

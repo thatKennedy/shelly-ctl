@@ -24,6 +24,7 @@ import typer
 from shelly_ctl import __version__
 from shelly_ctl.gatt import (
     DEFAULT_GATT_TIMEOUT,
+    TimeSyncMode,
     compute_time_sync_payload,
     format_value,
     get_characteristic,
@@ -535,6 +536,11 @@ def inspect(
         else:
             config_table.add_row(spec.name, formatted, raw_display)
 
+    if result.diagnostics:
+        for diag_key, diag_val in result.diagnostics.items():
+            label = diag_key.replace("_", " ").title()
+            config_table.add_row(label, diag_val, "")
+
     if "battery_cell_1" in result.values and "battery_cell_2" in result.values:
         delta_v = abs(result.values["battery_cell_1"] - result.values["battery_cell_2"]) * 0.01
         battery_table.add_row("Cell Delta", f"{delta_v:.2f} V", "")
@@ -550,6 +556,17 @@ def sync_time(
         ClockFormatOption | None,
         typer.Option("--format", "-f", case_sensitive=False, help="Optional clock format (12h or 24h)."),
     ] = None,
+    tz_mode: Annotated[
+        TimeSyncMode,
+        typer.Option(
+            "--tz-mode",
+            case_sensitive=False,
+            help=(
+                "Timezone encoding mode: auto (uses local-epoch workaround on firmware <1.2.0 "
+                "with negative UTC offsets), standard, or local-epoch."
+            ),
+        ),
+    ] = TimeSyncMode.AUTO,
     yes: Annotated[
         bool,
         typer.Option("--yes", "-y", help="Skip interactive setup-mode confirmation prompt."),
@@ -567,10 +584,14 @@ def sync_time(
         fmt_raw = 1
 
     preview_now = datetime.now().astimezone()
-    preview = compute_time_sync_payload(now=preview_now, clock_format=fmt_raw)
+    preview = compute_time_sync_payload(
+        now=preview_now,
+        clock_format=fmt_raw,
+        local_epoch=tz_mode is TimeSyncMode.LOCAL_EPOCH,
+    )
     console.print(
         f"Local clock preview: [bold]{preview_now.strftime('%Y-%m-%d %H:%M:%S %Z')}[/bold] "
-        f"(epoch={preview['unix_time']}, offset={preview['utc_offset']:+d} min)"
+        f"(epoch={preview['unix_time']}, offset={preview['utc_offset']:+d} min, tz_mode={tz_mode.value})"
     )
 
     _prompt_setup_mode(uuid, skip_prompt=yes)
@@ -578,7 +599,12 @@ def sync_time(
     try:
         with console.status(f"[bold cyan]Syncing time to {uuid}...[/bold cyan]"):
             written = asyncio.run(
-                sync_device_time(uuid, clock_format=fmt_raw, timeout=timeout)
+                sync_device_time(
+                    uuid,
+                    clock_format=fmt_raw,
+                    tz_mode=tz_mode,
+                    timeout=timeout,
+                )
             )
     except (BleakError, TimeoutError, OSError) as exc:
         _handle_ble_error(exc, gatt=True)

@@ -280,26 +280,37 @@ def test_inspect_command_prompts_and_displays_settings(monkeypatch: pytest.Monke
 
 
 def test_sync_time_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    from shelly_ctl.gatt import TimeSyncMode
+
     captured: dict[str, Any] = {}
 
     async def fake_sync(
         uuid: str,
         *,
         clock_format: int | None = None,
-        timeout: float = 15.0,
+        tz_mode: TimeSyncMode = TimeSyncMode.AUTO,
+        timeout: float = 30.0,
     ) -> dict[str, int]:
         captured["uuid"] = uuid
         captured["clock_format"] = clock_format
-        result = {"unix_time": 1797167700, "utc_offset": -300}
+        captured["tz_mode"] = tz_mode
+        result = {"unix_time": 1797167700, "utc_offset": 0 if tz_mode is TimeSyncMode.LOCAL_EPOCH else -300}
         if clock_format is not None:
             result["clock_format"] = clock_format
         return result
 
     monkeypatch.setattr(cli, "sync_device_time", fake_sync)
 
-    res = runner.invoke(cli.app, ["sync-time", "UUID-123", "--format", "12h", "--yes"])
+    res = runner.invoke(
+        cli.app,
+        ["sync-time", "UUID-123", "--format", "12h", "--tz-mode", "local-epoch", "--yes"],
+    )
     assert res.exit_code == 0
-    assert captured == {"uuid": "UUID-123", "clock_format": 1}
+    assert captured == {
+        "uuid": "UUID-123",
+        "clock_format": 1,
+        "tz_mode": TimeSyncMode.LOCAL_EPOCH,
+    }
     assert "12h" in res.stdout
 
 

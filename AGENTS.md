@@ -71,6 +71,7 @@ Rules:
 - Never hardcode GATT UUIDs in Python modules—define them in `src/shelly_ctl/data/sbht_103c.yaml` and access via `load_characteristics()` / `get_characteristic()`.
 - Validate integer type, bit-width bounds, enum membership, and `writable` flags **before** opening a BLE connection.
 - Writes to read-only characteristics (`battery_cell_1`, `battery_cell_2`) must always raise `PermissionError`.
+- **Firmware `v1.1.x` Negative `utc_offset` Quirk**: On `SBHT-103C` firmware `< 1.2.0` (verified on `251118/v1.1.9@a05b3137`), negative `int16` `utc_offset` values are treated by the display firmware as unsigned `uint16` (`65536 + offset`, shifting a 12h clock by +16 min and date by +45 days). `sync_device_time()` defaults to `TimeSyncMode.AUTO`, reading `2A26` over the same BLE connection and baking negative offsets into `unix_time` with `utc_offset = 0` when firmware `< 1.2.0`.
 
 ## Troubleshooting Logs
 

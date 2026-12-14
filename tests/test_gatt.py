@@ -274,3 +274,111 @@ async def test_gatt_forwards_cached_ble_device_when_provided() -> None:
 
     assert seen_targets[:3] == [cached, cached, cached]
     assert seen_targets[3] == "STRING-UUID"
+
+
+async def test_inspect_captures_raw_hex_and_optional_diagnostics() -> None:
+    from shelly_ctl.gatt import DIAGNOSTIC_GATT_UUIDS
+
+    store = {
+        EXPECTED_UUIDS["temp_units"]: b"\x00",
+        EXPECTED_UUIDS["utc_offset"]: b"\x01\x02\x03\x04",  # wrong length (4B vs 2B)
+        DIAGNOSTIC_GATT_UUIDS["firmware_revision"]: b"1.2.20\x00",
+        DIAGNOSTIC_GATT_UUIDS["time_sync_enable"]: b"\x01",
+    }
+
+    def factory(target: Any, *, timeout: float = 30.0) -> FakeBleakClient:
+        return FakeBleakClient(str(target), timeout=timeout, store=store)
+
+    res = await inspect_device("DIAG-UUID", client_factory=factory)
+    assert res.raw_hex["temp_units"] == "00"
+    assert res.raw_hex["utc_offset"] == "01020304"
+    assert "utc_offset" in res.errors
+    assert res.diagnostics == {
+        "firmware_revision": "1.2.20",
+        "time_sync_enable": "1 (0x01)",
+    }
+
+
+def test_firmware_version_parsing_and_workaround_predicate() -> None:
+    from shelly_ctl.gatt import needs_unsigned_offset_workaround, parse_firmware_version
+
+    assert parse_firmware_version("251118/v1.1.9@a05b3137") == (1, 1, 9)
+    assert parse_firmware_version("1.2.20") == (1, 2, 20)
+    assert parse_firmware_version("unknown") is None
+    assert parse_firmware_version(None) is None
+
+    assert needs_unsigned_offset_workaround("251118/v1.1.9@a05b3137", -300) is True
+    assert needs_unsigned_offset_workaround("251118/v1.1.9@a05b3137", 0) is False
+    assert needs_unsigned_offset_workaround("251118/v1.1.9@a05b3137", 120) is False
+    assert needs_unsigned_offset_workaround("260110/v1.2.20@abcd1234", -300) is False
+    assert needs_unsigned_offset_workaround(None, -300) is False
+
+
+async def test_sync_device_time_auto_workaround_for_v119_and_overrides() -> None:
+    from shelly_ctl.gatt import DIAGNOSTIC_GATT_UUIDS, TimeSyncMode
+
+    est = timezone(timedelta(hours=-5))
+    fixed_dt = datetime(2026, 12, 14, 12, 41, 40, tzinfo=est)
+    utc_epoch = int(fixed_dt.timestamp())
+    local_epoch = utc_epoch - 300 * 60
+
+    # Firmware v1.1.9 + negative offset -> AUTO bakes offset into unix_time with utc_offset=0
+    v119_clients: list[FakeBleakClient] = []
+
+    def v119_factory(target: Any, *, timeout: float = 30.0) -> FakeBleakClient:
+        client = FakeBleakClient(
+            str(target),
+            timeout=timeout,
+            store={DIAGNOSTIC_GATT_UUIDS["firmware_revision"]: b"251118/v1.1.9@a05b3137"},
+        )
+        v119_clients.append(client)
+        return client
+
+    written_auto = await sync_device_time(
+        "UUID-119",
+        now=fixed_dt,
+        settle_seconds=0.0,
+        client_factory=v119_factory,
+    )
+    assert len(v119_clients) == 1
+    assert written_auto == {"unix_time": local_epoch, "utc_offset": 0}
+    assert v119_clients[0].writes == [
+        (EXPECTED_UUIDS["unix_time"], struct.pack("<I", local_epoch), True),
+        (EXPECTED_UUIDS["utc_offset"], struct.pack("<h", 0), True),
+    ]
+
+    # Explicit STANDARD overrides v1.1.9 workaround
+    written_std = await sync_device_time(
+        "UUID-119",
+        now=fixed_dt,
+        tz_mode=TimeSyncMode.STANDARD,
+        settle_seconds=0.0,
+        client_factory=v119_factory,
+    )
+    assert written_std == {"unix_time": utc_epoch, "utc_offset": -300}
+
+    # Firmware v1.2.20 + negative offset -> AUTO stays standard
+    def v1220_factory(target: Any, *, timeout: float = 30.0) -> FakeBleakClient:
+        return FakeBleakClient(
+            str(target),
+            timeout=timeout,
+            store={DIAGNOSTIC_GATT_UUIDS["firmware_revision"]: b"260201/v1.2.20@deadbeef"},
+        )
+
+    written_new = await sync_device_time(
+        "UUID-1220",
+        now=fixed_dt,
+        settle_seconds=0.0,
+        client_factory=v1220_factory,
+    )
+    assert written_new == {"unix_time": utc_epoch, "utc_offset": -300}
+
+    # Explicit LOCAL_EPOCH forces local epoch even on newer firmware
+    written_local = await sync_device_time(
+        "UUID-1220",
+        now=fixed_dt,
+        tz_mode=TimeSyncMode.LOCAL_EPOCH,
+        settle_seconds=0.0,
+        client_factory=v1220_factory,
+    )
+    assert written_local == {"unix_time": local_epoch, "utc_offset": 0}
