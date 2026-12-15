@@ -156,6 +156,34 @@ uv run shelly-ctl --log-level debug scan --timeout 60 --first
 
 Pass `--log-file <path>` (or `SHELLY_CTL_LOG_FILE`) to redirect logs, or `--no-log` to disable file logging for a run.
 
+## Physical Button Reference (`SBHT-103C`)
+
+The single physical button on the **Shelly BLU H&T Display ZB** changes behavior depending on whether the display is in normal view or in **`SEt`** (Setup Mode):
+
+### On the Normal Display
+| Button Action | Behavior | Notes |
+| :--- | :--- | :--- |
+| **1× press** | Enter Setup Mode (`SEt`) | Stays active ~3 min; press 1× again to exit. |
+| **2× rapid presses** | Toggle **Clock ↔ Date** display | Switches the clock segment between time and date (`MM.DD` in °F / `DD.MM` in °C). Hardware-only (not exposed over GATT). |
+| **3× rapid presses** | Toggle **°C ↔ °F** | Also configurable over GATT (`set-units` / TUI). |
+| **4× rapid presses** | **Invert display colors** | Switches light ↔ dark e-paper polarity. Also configurable over GATT (`config --invert/--no-invert` / TUI). |
+
+### While `SEt` Is Displayed (after pressing 1×)
+| Button Action | Behavior | Notes |
+| :--- | :--- | :--- |
+| **1× press** | Exit `SEt` mode | Returns to the normal temp/humidity display. |
+| **4× rapid presses** | Enter **BLE GATT Mode (`bLE`)** | Required for `shelly-ctl` GATT operations (`inspect`, `sync-time`, `set-units`, `config`, TUI). |
+| **5× rapid presses** | Enter **Zigbee pairing mode** | Displays `zig` / `ZbP` for Zigbee coordinator inclusion. |
+
+### Press-and-Hold Actions
+| Button Action | Behavior |
+| :--- | :--- |
+| **Hold 5s** | Toggle Bluetooth radio on/off |
+| **Hold 10s** | Toggle Zigbee radio on/off |
+| **Hold 30s** | Factory reset |
+
+> **Tip**: If the display shows a date like `12.14` after syncing or toggling `Clock Format`, press the button **2× rapidly** on the normal screen to switch the segment back to the clock (`12h` / `24h` via `clock_format` only applies to the clock view).
+
 ## GATT Characteristic Reference
 
 All `SBHT-103C` GATT UUIDs, little-endian `struct` formats, scaling factors, and access permissions are defined declaratively in [`src/shelly_ctl/data/sbht_103c.yaml`](src/shelly_ctl/data/sbht_103c.yaml).
