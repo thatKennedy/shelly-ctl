@@ -2,11 +2,9 @@
 
 Planned roadmap and post-MVP enhancements for `shelly-ctl`.
 
-## Completed
-- [x] **First-Cut CLI-First GUI (`shelly-ctl` / `shelly-ctl tui`)**: Textual TUI wrapping passive scan, GATT inspection (including coin-cell voltages), one-key time sync, schema-driven `SBHT-103C` settings toggles, and a live copyable equivalent CLI command bar.
-- [x] **Background MQTT Bridge Daemon & HTTP Control Plane (`shelly-ctl bridge`)**: Headless passive BLE-to-MQTT daemon (`shelly-ctl[bridge]`) with versioned `contract.yaml` v1 schema, LWT availability, `packet_id` deduplication, `SIGHUP` hot-reload, embedded `/v1/*` HTTP API (`--read-only`, `--no-api`, bearer auth), and zero-dependency remote CLI.
 
 ## Planned
+- [ ] should non-display device (SBHT-203C) get a yaml file on the src/shelly_ctl/data path like sbht-103c.yaml?
 - [ ] **TUI Iteration 2 — Live Monitor & RSSI Sparkline Tab**: Dedicated Monitor view inside `shelly-ctl tui` wrapping `monitor_device()` with a live packet stream, Textual `Sparkline` RSSI graph, min/avg/max cadence metrics, and JSON/CSV export.
 - [ ] **TUI Iteration 3 — Editable Calibration Offsets & Reference Wizard**: Interactive inputs for `temp_offset` (`0.1 °C`) and `humidity_offset` (`1 %RH`) with a reference-hygrometer delta calculator.
 - [ ] **TUI Iteration 4 — Setup Mode (`SEt`) Countdown & Auto-Retry**: Visual 3-minute countdown indicator after waking a device into `SEt`/`bLE` mode, plus optional retry-until-connectable flow.
