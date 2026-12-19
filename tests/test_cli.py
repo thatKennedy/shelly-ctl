@@ -20,11 +20,22 @@ runner = CliRunner()
 def test_version_and_help() -> None:
     res = runner.invoke(cli.app, ["--version"])
     assert res.exit_code == 0
-    assert "shelly-ctl 0.1.0" in res.stdout
+    assert f"shelly-ctl {cli.__version__}" in res.stdout
 
     help_res = runner.invoke(cli.app, ["--help"])
     assert help_res.exit_code == 0
-    for cmd in ("scan", "inspect", "sync-time", "set-units", "config", "monitor", "tui", "logs"):
+    for cmd in (
+        "scan",
+        "inspect",
+        "sync-time",
+        "set-units",
+        "config",
+        "monitor",
+        "tui",
+        "contract",
+        "bridge",
+        "logs",
+    ):
         assert cmd in help_res.stdout
 
 
@@ -707,10 +718,27 @@ def test_bridge_run_cli_validation_and_invocation(
             captured["read_only"] = read_only
             self.contract = load_contract(contract_path)
 
-        async def run(self) -> None:
+        async def run(self, *, api_server: Any = None) -> None:
             captured["ran"] = True
+            captured["api_server"] = api_server
 
     monkeypatch.setattr(cli, "BridgeRuntime", FakeBridgeRuntime)
+
+    # Non-loopback bind without token fails closed before starting
+    fail_closed = runner.invoke(
+        cli.app,
+        [
+            "bridge",
+            "run",
+            "--contract",
+            str(valid_path),
+            "--api-bind",
+            "0.0.0.0:8421",
+        ],
+    )
+    assert fail_closed.exit_code == 1
+    assert "Refusing to bind" in fail_closed.output
+
     ok_res = runner.invoke(
         cli.app,
         [
@@ -725,11 +753,108 @@ def test_bridge_run_cli_validation_and_invocation(
             "--mqtt-username",
             "shelly_bridge",
             "--read-only",
+            "--no-api",
         ],
     )
     assert ok_res.exit_code == 0
     assert captured["ran"] is True
     assert captured["read_only"] is True
+    assert captured["api_server"] is None
     assert captured["mqtt_config"].host == "10.0.0.170"
     assert captured["mqtt_config"].port == 1884
     assert captured["mqtt_config"].username == "shelly_bridge"
+
+
+def test_bridge_remote_cli_commands(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, Any]] = []
+
+    class FakeClient:
+        def __init__(self, base_url: str, *, token: str | None = None, timeout: float = 10.0) -> None:
+            calls.append(("init", (base_url, token)))
+
+        def get_health(self) -> tuple[int, dict[str, Any]]:
+            return (
+                200,
+                {
+                    "status": "ok",
+                    "version": "0.2.0",
+                    "uptime_s": 42,
+                    "read_only": True,
+                    "ble_scanning": True,
+                    "mqtt_connected": True,
+                    "mqtt_last_error": None,
+                    "last_packet_utc": "2026-12-19T21:00:00Z",
+                    "configured_devices": 2,
+                    "unregistered_seen_count": 0,
+                },
+            )
+
+        def get_seen(self) -> list[dict[str, Any]]:
+            return [{"ble_mac": "08:B9:5F:E6:9B:82", "name": "SBHT-203C", "rssi_dbm": -72}]
+
+        def get_contract(self) -> dict[str, Any]:
+            return {
+                "schema_version": 1,
+                "mqtt": {"topic_prefix": "home/sensors", "retain": False},
+                "bridge": {"deduplicate_packet_id": True, "publish_unregistered_seen": False},
+                "devices": [
+                    {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "C0:2C:ED:43:A2:64"}
+                ],
+            }
+
+        def add_device(self, **kwargs: Any) -> dict[str, Any]:
+            calls.append(("add_device", kwargs))
+            return {"ok": True, "device": kwargs}
+
+        def remove_device(self, alias: str) -> dict[str, Any]:
+            calls.append(("remove_device", alias))
+            return {"ok": True, "removed": alias}
+
+        def apply_contract(self, contract: Any) -> dict[str, Any]:
+            calls.append(("apply_contract", contract.mqtt.topic_prefix))
+            return {"ok": True}
+
+    monkeypatch.setattr(cli, "BridgeClient", FakeClient)
+    monkeypatch.setattr(cli, "_stdout_is_tty", lambda: False)
+
+    st = runner.invoke(cli.app, ["bridge", "status", "--url", "http://10.0.0.170:8421", "--token", "tok"])
+    assert st.exit_code == 0
+    assert json.loads(st.stdout)["status"] == "ok"
+
+    seen = runner.invoke(cli.app, ["bridge", "seen", "--url", "http://10.0.0.170:8421"])
+    assert seen.exit_code == 0
+    assert json.loads(seen.stdout)["devices"][0]["ble_mac"] == "08:B9:5F:E6:9B:82"
+
+    add = runner.invoke(
+        cli.app,
+        [
+            "bridge",
+            "add",
+            "--alias",
+            "chest-freezer",
+            "--model",
+            "SBHT-203C",
+            "--mac",
+            "08:b9:5f:e6:9b:82",
+            "--tag",
+            "role=freezer",
+        ],
+    )
+    assert add.exit_code == 0
+    assert any(c[0] == "add_device" and c[1]["ble_mac"] == "08:B9:5F:E6:9B:82" for c in calls)
+
+    rm = runner.invoke(cli.app, ["bridge", "remove", "chest-freezer"])
+    assert rm.exit_code == 0
+    assert ("remove_device", "chest-freezer") in calls
+
+    exported_path = tmp_path / "exported.yaml"
+    exp = runner.invoke(cli.app, ["bridge", "export", str(exported_path)])
+    assert exp.exit_code == 0
+    assert exported_path.is_file()
+
+    app_res = runner.invoke(cli.app, ["bridge", "apply", str(exported_path)])
+    assert app_res.exit_code == 0
+    assert ("apply_contract", "home/sensors") in calls

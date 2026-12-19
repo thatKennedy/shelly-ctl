@@ -1,3 +1,3 @@
-"""shelly-ctl: macOS CLI for Shelly BLU devices (SBHT-103C)."""
+"""shelly-ctl: CLI, TUI, and MQTT bridge for Shelly BLU devices."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

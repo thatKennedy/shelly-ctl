@@ -12,6 +12,7 @@ See [`docs/devices.md`](docs/devices.md) for the full supported device matrix, p
 - **Display & Radio Configuration (`set-units`, `config`, `SBHT-103C`)**: Toggle °C/°F units, inverted e-paper display, power-saver mode, and the Zigbee 3.0 radio.
 - **Signal & Cadence Monitor (`monitor`)**: Passively track a specific device UUID to inspect packet counts, unique broadcasts, min/avg/max RSSI, and broadcast intervals.
 - **Versioned Bridge Contract (`contract`)**: Initialize, validate, and atomically edit `contract.yaml` (`schema_version: 1`) files shared with MQTT telemetry pipelines.
+- **Headless MQTT Bridge & HTTP Control Plane (`bridge`)**: Continuous passive BLE-to-MQTT daemon (`shelly-ctl[bridge]`) with LWT availability, `packet_id` deduplication, `SIGHUP` hot-reload, embedded `/v1/*` HTTP API (bearer auth, `--read-only`, `--no-api`), and zero-dependency workstation remote management (`bridge status|seen|add|remove|export|apply`). See [`docs/bridge.md`](docs/bridge.md).
 - **Single-Command Interactive TUI (`shelly-ctl`)**: Running bare `shelly-ctl` in an interactive terminal launches the Textual TUI directly (or prints help when piped/non-TTY).
 
 ## Requirements
@@ -158,7 +159,23 @@ uv run shelly-ctl contract validate contract.yaml --json
 uv run shelly-ctl contract remove-device contract.yaml desk-ht
 ```
 
-### 9. Inspect Troubleshooting Logs (`logs`)
+### 9. Run & Manage the Headless MQTT Bridge (`bridge`)
+
+Install the optional `[bridge]` extras (`uv sync --extra bridge` locally, or `uv tool install --python 3.12 --only-binary :all: "shelly-ctl[bridge] @ ..."` on a server):
+
+```bash
+# Run headless BLE-to-MQTT bridge with embedded HTTP API (GitOps --read-only optional)
+SHELLY_MQTT_HOST=127.0.0.1 SHELLY_BRIDGE_TOKEN=secret \
+  uv run shelly-ctl bridge run --contract contract.yaml --api-bind 0.0.0.0:8421 --read-only
+
+# Manage or inspect a remote bridge from your laptop (uses stdlib HTTP—no [bridge] extra needed!)
+uv run shelly-ctl bridge status --url http://10.0.0.170:8421 --token secret
+uv run shelly-ctl bridge seen --url http://10.0.0.170:8421 --token secret
+```
+
+See [`docs/bridge.md`](docs/bridge.md) for the full `/v1/*` HTTP API specification, Gatus `/v1/health` probe config, and sample macOS `LaunchAgent` plist.
+
+### 10. Inspect Troubleshooting Logs (`logs`)
 
 Both interactive TUI sessions and direct `uv run shelly-ctl ...` commands automatically write structured JSONL logs (with per-session IDs, BLE/GATT events, and full tracebacks) to gitignored `.logs/shelly-ctl.jsonl`:
 

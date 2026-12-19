@@ -23,6 +23,18 @@ import typer
 
 from shelly_ctl import __version__
 from shelly_ctl.bridge import BridgeRuntime, MqttConnectionConfig
+from shelly_ctl.bridge_api import (
+    DEFAULT_API_BIND,
+    ApiServerConfig,
+    create_uvicorn_server,
+    parse_api_bind,
+)
+from shelly_ctl.bridge_client import (
+    DEFAULT_BRIDGE_URL,
+    DEFAULT_HTTP_TIMEOUT,
+    BridgeClient,
+    BridgeClientError,
+)
 from shelly_ctl.contract import (
     DEFAULT_TOPIC_PREFIX,
     BridgeBehaviorConfig,
@@ -31,8 +43,10 @@ from shelly_ctl.contract import (
     DeviceEntry,
     MqttContractConfig,
     contract_to_dict,
+    dump_contract_yaml,
     load_contract,
     normalize_mac,
+    parse_contract,
     save_contract,
     with_device_added,
     with_device_removed,
@@ -1208,6 +1222,29 @@ def bridge_run(
             help="Run in GitOps read-only mode (contract mutations over HTTP API are rejected with 403).",
         ),
     ] = False,
+    api_bind: Annotated[
+        str,
+        typer.Option(
+            "--api-bind",
+            envvar="SHELLY_BRIDGE_API_BIND",
+            help="HTTP management API bind address (host:port). Non-loopback requires --api-token / SHELLY_BRIDGE_TOKEN.",
+        ),
+    ] = DEFAULT_API_BIND,
+    api_token: Annotated[
+        str | None,
+        typer.Option(
+            "--api-token",
+            envvar="SHELLY_BRIDGE_TOKEN",
+            help="Bearer token protecting the HTTP management API.",
+        ),
+    ] = None,
+    no_api: Annotated[
+        bool,
+        typer.Option(
+            "--no-api",
+            help="Disable the embedded HTTP management API completely (use SIGHUP for reloads).",
+        ),
+    ] = False,
 ) -> None:
     """Run the headless passive BLE-to-MQTT bridge daemon."""
     if not contract.is_file():
@@ -1230,22 +1267,310 @@ def bridge_run(
             mqtt_config=mqtt_cfg,
             read_only=read_only,
         )
-    except (ContractValidationError, RuntimeError) as exc:
+        api_server = None
+        if not no_api:
+            api_host, api_port = parse_api_bind(api_bind)
+            api_cfg = ApiServerConfig(host=api_host, port=api_port, token=api_token)
+            api_server = create_uvicorn_server(runtime, api_cfg)
+    except (ContractValidationError, ValueError, RuntimeError) as exc:
         err_console.print(f"[bold red]{exc}[/bold red]")
         raise typer.Exit(code=1) from exc
 
+    api_desc = "disabled" if no_api else api_bind
     err_console.print(
         f"[bold green]Starting shelly-ctl bridge[/bold green] "
         f"(contract=[cyan]{contract}[/cyan], devices={len(runtime.contract.devices)}, "
         f"mqtt={mqtt_host}:{mqtt_port}, prefix={runtime.contract.mqtt.topic_prefix!r}, "
-        f"retain={runtime.contract.mqtt.retain}, read_only={read_only})"
+        f"retain={runtime.contract.mqtt.retain}, api={api_desc}, read_only={read_only})"
     )
 
     try:
-        asyncio.run(runtime.run())
+        asyncio.run(runtime.run(api_server=api_server))
     except KeyboardInterrupt:
         pass
     except Exception as exc:  # noqa: BLE001
         log_event(logger, logging.ERROR, "bridge.fatal", f"Bridge exited with error: {exc}", exc=exc)
         err_console.print(f"[bold red]Bridge error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
+
+
+def _make_bridge_client(url: str, token: str | None, timeout: float) -> BridgeClient:
+    try:
+        return BridgeClient(url, token=token, timeout=timeout)
+    except ValueError as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=2) from exc
+
+
+@bridge_app.command("status")
+def bridge_status(
+    url: Annotated[
+        str,
+        typer.Option("--url", envvar="SHELLY_BRIDGE_URL", help="Remote bridge base URL."),
+    ] = DEFAULT_BRIDGE_URL,
+    token: Annotated[
+        str | None,
+        typer.Option("--token", envvar="SHELLY_BRIDGE_TOKEN", help="Bearer token for bridge HTTP API."),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option("--timeout", min=0.5, help="HTTP timeout in seconds."),
+    ] = DEFAULT_HTTP_TIMEOUT,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Emit raw /v1/health JSON payload."),
+    ] = False,
+) -> None:
+    """Query remote bridge health (`GET /v1/health`), exiting 0 when ok and 1 when degraded/unreachable."""
+    client = _make_bridge_client(url, token, timeout)
+    try:
+        status_code, health = client.get_health()
+    except BridgeClientError as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    if as_json or not _stdout_is_tty():
+        sys.stdout.write(json.dumps(health, indent=2) + "\n")
+        sys.stdout.flush()
+    else:
+        status_str = str(health.get("status", "unknown"))
+        style = "bold green" if status_code == 200 else "bold yellow"
+        table = Table(title=f"Bridge Health ({url})", show_header=False)
+        table.add_column("Field", style="bold")
+        table.add_column("Value")
+        table.add_row("Status", f"[{style}]{status_str} (HTTP {status_code})[/{style}]")
+        table.add_row("Version", str(health.get("version", "—")))
+        table.add_row("Uptime", f"{health.get('uptime_s', 0)} s")
+        table.add_row("Mode", "read-only" if health.get("read_only") else "read-write")
+        table.add_row("BLE Scanning", "yes" if health.get("ble_scanning") else "[red]no[/red]")
+        table.add_row("MQTT Connected", "yes" if health.get("mqtt_connected") else "[red]no[/red]")
+        if health.get("mqtt_last_error"):
+            table.add_row("MQTT Last Error", f"[red]{health['mqtt_last_error']}[/red]")
+        table.add_row("Last Packet (UTC)", str(health.get("last_packet_utc") or "—"))
+        table.add_row("Configured Devices", str(health.get("configured_devices", 0)))
+        table.add_row("Unregistered Seen", str(health.get("unregistered_seen_count", 0)))
+        console.print(table)
+
+    if status_code != 200:
+        raise typer.Exit(code=1)
+
+
+@bridge_app.command("seen")
+def bridge_seen(
+    url: Annotated[
+        str,
+        typer.Option("--url", envvar="SHELLY_BRIDGE_URL", help="Remote bridge base URL."),
+    ] = DEFAULT_BRIDGE_URL,
+    token: Annotated[
+        str | None,
+        typer.Option("--token", envvar="SHELLY_BRIDGE_TOKEN", help="Bearer token for bridge HTTP API."),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option("--timeout", min=0.5, help="HTTP timeout in seconds."),
+    ] = DEFAULT_HTTP_TIMEOUT,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Emit raw JSON list."),
+    ] = False,
+) -> None:
+    """List unregistered Shelly BLU devices recently heard by the remote bridge (`GET /v1/seen`)."""
+    client = _make_bridge_client(url, token, timeout)
+    try:
+        devices = client.get_seen()
+    except BridgeClientError as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    if as_json or not _stdout_is_tty():
+        sys.stdout.write(json.dumps({"ok": True, "devices": devices}, indent=2) + "\n")
+        sys.stdout.flush()
+        return
+
+    if not devices:
+        console.print("[dim]No unregistered Shelly BLU devices heard by the bridge yet.[/dim]")
+        return
+
+    table = Table(title=f"Unregistered Sensors Seen by Bridge ({url})")
+    table.add_column("BLE MAC", style="magenta", no_wrap=True)
+    table.add_column("Name", style="bold")
+    table.add_column("RSSI", justify="right")
+    table.add_column("Pkts", justify="right")
+    table.add_column("Encrypted", justify="center")
+    table.add_column("Last Seen (UTC)", style="dim")
+    for dev in devices:
+        table.add_row(
+            str(dev.get("ble_mac") or "—"),
+            str(dev.get("name") or "—"),
+            f"{dev.get('rssi_dbm')} dBm",
+            str(dev.get("packet_count", 0)),
+            "yes" if dev.get("encrypted") else "no",
+            str(dev.get("last_seen_utc") or "—"),
+        )
+    console.print(table)
+
+
+@bridge_app.command("add")
+def bridge_add(
+    alias: Annotated[
+        str,
+        typer.Option("--alias", "-a", help="Unique logical device alias."),
+    ],
+    model: Annotated[
+        str,
+        typer.Option("--model", "-m", help="Device model identifier (e.g. SBHT-103C, SBHT-203C)."),
+    ],
+    mac: Annotated[
+        str,
+        typer.Option("--mac", help="Hardware BLE MAC address (XX:XX:XX:XX:XX:XX)."),
+    ],
+    tag: Annotated[
+        list[str] | None,
+        typer.Option("--tag", "-t", help="Flat string tag as key=value (repeatable)."),
+    ] = None,
+    replace: Annotated[
+        bool,
+        typer.Option("--replace", help="Replace an existing device entry with the same alias."),
+    ] = False,
+    url: Annotated[
+        str,
+        typer.Option("--url", envvar="SHELLY_BRIDGE_URL", help="Remote bridge base URL."),
+    ] = DEFAULT_BRIDGE_URL,
+    token: Annotated[
+        str | None,
+        typer.Option("--token", envvar="SHELLY_BRIDGE_TOKEN", help="Bearer token for bridge HTTP API."),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option("--timeout", min=0.5, help="HTTP timeout in seconds."),
+    ] = DEFAULT_HTTP_TIMEOUT,
+) -> None:
+    """Register (or replace) a device on a remote bridge (`POST /v1/devices`)."""
+    client = _make_bridge_client(url, token, timeout)
+    try:
+        parsed_tags = _parse_tag_options(tag)
+        normalized_mac = normalize_mac(mac)
+        result = client.add_device(
+            alias=alias,
+            model=model,
+            ble_mac=normalized_mac,
+            tags=parsed_tags,
+            replace=replace,
+        )
+    except (ValueError, BridgeClientError) as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    saved_dev = result.get("device", {})
+    console.print(
+        f"[bold green]Registered device[/bold green] [bold]{saved_dev.get('alias', alias)}[/bold] "
+        f"([magenta]{saved_dev.get('ble_mac', normalized_mac)}[/magenta]) on [cyan]{url}[/cyan]."
+    )
+
+
+@bridge_app.command("remove")
+def bridge_remove(
+    alias: Annotated[
+        str,
+        typer.Argument(help="Device alias to remove from the remote bridge."),
+    ],
+    url: Annotated[
+        str,
+        typer.Option("--url", envvar="SHELLY_BRIDGE_URL", help="Remote bridge base URL."),
+    ] = DEFAULT_BRIDGE_URL,
+    token: Annotated[
+        str | None,
+        typer.Option("--token", envvar="SHELLY_BRIDGE_TOKEN", help="Bearer token for bridge HTTP API."),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option("--timeout", min=0.5, help="HTTP timeout in seconds."),
+    ] = DEFAULT_HTTP_TIMEOUT,
+) -> None:
+    """Remove a device by alias from a remote bridge (`DELETE /v1/devices/{alias}`)."""
+    client = _make_bridge_client(url, token, timeout)
+    try:
+        client.remove_device(alias)
+    except BridgeClientError as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(f"[bold green]Removed device[/bold green] [bold]{alias}[/bold] from [cyan]{url}[/cyan].")
+
+
+@bridge_app.command("export")
+def bridge_export(
+    output_path: Annotated[
+        Path | None,
+        typer.Argument(help="Optional destination file path; prints YAML to stdout when omitted."),
+    ] = None,
+    url: Annotated[
+        str,
+        typer.Option("--url", envvar="SHELLY_BRIDGE_URL", help="Remote bridge base URL."),
+    ] = DEFAULT_BRIDGE_URL,
+    token: Annotated[
+        str | None,
+        typer.Option("--token", envvar="SHELLY_BRIDGE_TOKEN", help="Bearer token for bridge HTTP API."),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option("--timeout", min=0.5, help="HTTP timeout in seconds."),
+    ] = DEFAULT_HTTP_TIMEOUT,
+) -> None:
+    """Download the active `contract.yaml` from a remote bridge (`GET /v1/contract`)."""
+    client = _make_bridge_client(url, token, timeout)
+    try:
+        raw = client.get_contract()
+        contract = parse_contract(raw)
+    except (BridgeClientError, ContractValidationError) as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    if output_path is not None:
+        saved = save_contract(contract, output_path)
+        console.print(
+            f"[bold green]Exported contract v{contract.schema_version}[/bold green] "
+            f"({len(contract.devices)} device(s)) to [cyan]{saved}[/cyan]."
+        )
+        return
+
+    sys.stdout.write(dump_contract_yaml(contract))
+    sys.stdout.flush()
+
+
+@bridge_app.command("apply")
+def bridge_apply(
+    contract_path: Annotated[
+        Path,
+        typer.Argument(help="Local contract.yaml file to validate and push to the remote bridge."),
+    ],
+    url: Annotated[
+        str,
+        typer.Option("--url", envvar="SHELLY_BRIDGE_URL", help="Remote bridge base URL."),
+    ] = DEFAULT_BRIDGE_URL,
+    token: Annotated[
+        str | None,
+        typer.Option("--token", envvar="SHELLY_BRIDGE_TOKEN", help="Bearer token for bridge HTTP API."),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option("--timeout", min=0.5, help="HTTP timeout in seconds."),
+    ] = DEFAULT_HTTP_TIMEOUT,
+) -> None:
+    """Validate a local `contract.yaml` and atomically apply it to a remote bridge (`PUT /v1/contract`)."""
+    if not contract_path.is_file():
+        err_console.print(f"[bold red]Contract file not found:[/bold red] {contract_path}")
+        raise typer.Exit(code=1)
+
+    client = _make_bridge_client(url, token, timeout)
+    try:
+        contract = load_contract(contract_path)
+        client.apply_contract(contract)
+    except (ContractValidationError, BridgeClientError) as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Applied contract v{contract.schema_version}[/bold green] "
+        f"({len(contract.devices)} device(s)) to [cyan]{url}[/cyan]."
+    )

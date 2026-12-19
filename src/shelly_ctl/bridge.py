@@ -727,16 +727,22 @@ class BridgeRuntime:
         *,
         stop_event: asyncio.Event | None = None,
         install_signals: bool = True,
+        api_server: Any | None = None,
     ) -> None:
-        """Run the headless MQTT bridge until stopped by SIGINT, SIGTERM, or `stop_event`."""
+        """Run the headless MQTT bridge (and optional embedded HTTP API) until stopped."""
         stop = stop_event or asyncio.Event()
         loop = asyncio.get_running_loop()
         installed_sigs: list[signal.Signals] = []
 
+        def _request_stop() -> None:
+            stop.set()
+            if api_server is not None:
+                api_server.should_exit = True
+
         if install_signals:
             for sig in (signal.SIGINT, signal.SIGTERM):
                 try:
-                    loop.add_signal_handler(sig, stop.set)
+                    loop.add_signal_handler(sig, _request_stop)
                     installed_sigs.append(sig)
                 except (NotImplementedError, RuntimeError):
                     pass
@@ -758,13 +764,40 @@ class BridgeRuntime:
                 "topic_prefix": self._contract.mqtt.topic_prefix,
                 "retain": self._contract.mqtt.retain,
                 "read_only": self.read_only,
+                "api_enabled": api_server is not None,
             },
         )
 
         self._mqtt.connect()
+        api_task: asyncio.Task[Any] | None = None
+        if api_server is not None:
+            api_task = asyncio.create_task(api_server.serve(), name="bridge-http-api")
+
         try:
-            await self._run_ble_loop(stop)
+            ble_task = asyncio.create_task(self._run_ble_loop(stop), name="bridge-ble-loop")
+            if api_task is not None:
+                done, pending = await asyncio.wait(
+                    {ble_task, api_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                _request_stop()
+                for task in pending:
+                    try:
+                        await asyncio.wait_for(task, timeout=5.0)
+                    except asyncio.TimeoutError:
+                        task.cancel()
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
+                for task in done:
+                    if not task.cancelled() and task.exception() is not None:
+                        raise task.exception()  # type: ignore[misc]
+            else:
+                await ble_task
         finally:
+            if api_server is not None:
+                api_server.should_exit = True
             for sig in installed_sigs:
                 try:
                     loop.remove_signal_handler(sig)
