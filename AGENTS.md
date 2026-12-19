@@ -92,8 +92,8 @@ Every CLI command and TUI session (`uv run shelly-ctl ...`) writes rotating, imm
 ## Testing Expectations
 
 - `uv run pytest` must pass cleanly **without live Bluetooth hardware** or network access.
-- **CI-Parity Local Check**: Before committing or tagging a release, run `FORCE_COLOR=1 TERM=dumb uv run --extra bridge --frozen pytest -v` (matching headless GitHub Actions runners) so Rich dumb-terminal width/ANSI quirks and `[bridge]` optional-extra mismatches are caught locally before pushing.
-- **Rich `Console` Width Rule**: Whenever instantiating a Rich `Console` with an explicit `width`, always pass an explicit `height` too (`Console(width=..., height=...)`), because Rich returns `(80, 25)` on dumb terminals before honoring `width` alone.
+- **CI-Parity Local Check**: Before committing or tagging a release, run tests under both ANSI color (`FORCE_COLOR=1 TERM=xterm-256color uv run --extra bridge --frozen pytest -v`) and dumb/no-color (`NO_COLOR=1 TERM=dumb uv run --extra bridge --frozen pytest -q`) so Rich/Typer ANSI token-splitting, dumb-terminal width quirks, and `[bridge]` optional-extra mismatches are caught locally before pushing.
+- **Rich `Console` Width & ANSI Assertion Rules**: Whenever instantiating a Rich `Console` with an explicit `width`, always pass an explicit `height` too (`Console(width=..., height=...)`), because Rich returns `(80, 25)` on dumb terminals before honoring `width` alone. In `CliRunner` tests (`tests/test_cli.py`), strip ANSI codes via `_strip_ansi()` for human-output assertions while keeping machine-readable `json`/`jsonl`/`tsv`/`uuids` assertions raw to verify zero ANSI leakage.
 - Keep BLE I/O mockable via dependency injection (`client_factory` in `gatt.py`, `scanner_factory` in `scanner.py`) rather than relying on global monkeypatching where avoidable.
 - Any new GATT characteristic or device profile added to `src/shelly_ctl/data/` must include round-trip encode/decode tests (including negative values for signed types) and read-only guard tests if applicable.
 - Any new CLI command or flag must include `typer.testing.CliRunner` tests covering both happy paths and validation/error exit codes.

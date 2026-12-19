@@ -38,11 +38,11 @@ Install the single global `shelly-ctl` command directly from a tagged release:
 
 ```bash
 # Workstation CLI + TUI (includes zero-dependency remote bridge client)
-uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
+uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
 
 # Bridge server (adds pure-Python paho-mqtt, starlette, uvicorn; zero compilers required)
 uv tool install --python 3.12 --only-binary :all: \
-  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
+  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
 ```
 
 ### Contributors (Local Development)

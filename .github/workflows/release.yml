@@ -14,14 +14,17 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - name: Sync dependencies & run tests
+        env:
+          FORCE_COLOR: "1"
+          TERM: xterm-256color
         run: |
           uv sync --extra bridge --frozen
-          uv run --extra bridge --frozen pytest -v
+          uv run --extra bridge --frozen pytest -v --tb=short
       - name: Verify Intel x86_64 macOS binary wheel resolution
         run: |
           uv pip compile pyproject.toml --extra bridge \
@@ -31,7 +34,7 @@ jobs:
       - name: Build release distributions
         run: uv build
       - name: Create GitHub Release with wheel and sdist
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           files: |

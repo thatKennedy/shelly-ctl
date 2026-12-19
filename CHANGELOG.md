@@ -5,6 +5,15 @@ All notable changes to `shelly-ctl` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+- Preserve explicit Rich `Console` width under dumb/CI terminals (`Console(width=..., height=...)` in `src/shelly_ctl/cli.py`).
+- Strip ANSI escape codes on human-rendered `CliRunner` assertions in `tests/test_cli.py` so CLI tests stay resilient under `FORCE_COLOR=1` and `TERM=xterm-256color` (while keeping machine-readable `json`/`jsonl`/`tsv`/`uuids` assertions raw).
+
+### Changed
+- Upgraded GitHub Actions CI & Release workflows to Node 24-native action releases (`actions/checkout@v7`, `astral-sh/setup-uv@v10.4.2`, `softprops/action-gh-release@v3`), added multi-mode terminal testing (`FORCE_COLOR=1 TERM=xterm-256color` and `NO_COLOR=1 TERM=dumb`), `workflow_dispatch`, and `.github/dependabot.yml`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

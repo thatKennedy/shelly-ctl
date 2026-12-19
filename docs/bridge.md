@@ -9,10 +9,10 @@ All base and `[bridge]` dependencies (`paho-mqtt`, `starlette`, `uvicorn`) are p
 ```bash
 # Install pinned server release with bridge extras (recommended for Intel x86_64 macOS)
 uv tool install --python 3.12 --only-binary :all: \
-  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
+  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
 
 # Base workstation install (no [bridge] extra needed for remote `bridge status/seen/add/...`!)
-uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
+uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
 ```
 
 ---

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -16,22 +17,30 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
       - name: Sync dependencies (with bridge extras)
         run: uv sync --extra bridge --frozen
-      - name: Run unit & ASGI integration tests
-        run: uv run --extra bridge --frozen pytest -v
+      - name: Run unit & ASGI integration tests (ANSI color terminal)
+        env:
+          FORCE_COLOR: "1"
+          TERM: xterm-256color
+        run: uv run --extra bridge --frozen pytest -v --tb=short
+      - name: Run unit & ASGI integration tests (no-color dumb terminal)
+        env:
+          NO_COLOR: "1"
+          TERM: dumb
+        run: uv run --extra bridge --frozen pytest -q --tb=short
 
   packaging:
     name: Packaging & Intel x86_64 Wheel Gate
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - name: Build sdist and wheel

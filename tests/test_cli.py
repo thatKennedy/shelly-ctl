@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 from typing import Any
 
 from bleak.exc import BleakError
@@ -15,15 +16,22 @@ from shelly_ctl.gatt import InspectResult
 from shelly_ctl.scanner import BTHomeReading, MonitorStats, ScannedDevice
 
 runner = CliRunner()
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _strip_ansi(text: str) -> str:
+    """Strip ANSI SGR/CSI escape codes for terminal-independent assertions on human CLI output."""
+    return _ANSI_RE.sub("", text)
 
 
 def test_version_and_help() -> None:
     res = runner.invoke(cli.app, ["--version"])
     assert res.exit_code == 0
-    assert f"shelly-ctl {cli.__version__}" in res.stdout
+    assert f"shelly-ctl {cli.__version__}" in _strip_ansi(res.stdout)
 
     help_res = runner.invoke(cli.app, ["--help"])
     assert help_res.exit_code == 0
+    help_plain = _strip_ansi(help_res.stdout)
     for cmd in (
         "scan",
         "inspect",
@@ -36,7 +44,7 @@ def test_version_and_help() -> None:
         "bridge",
         "logs",
     ):
-        assert cmd in help_res.stdout
+        assert cmd in help_plain
 
 
 def test_scan_command_auto_non_tty_emits_json(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,10 +133,11 @@ def test_scan_command_tty_responsive_cards_and_table(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(cli, "_terminal_width", lambda: 80)
     narrow = runner.invoke(cli.app, ["scan"])
     assert narrow.exit_code == 0
-    assert "11111111-2222-3333-4444-555555555555" in narrow.stdout
-    assert "SBHT-103C" in narrow.stdout
-    assert "Temp: 22.45 °C" in narrow.stdout
-    assert "…" not in narrow.stdout
+    narrow_plain = _strip_ansi(narrow.stdout)
+    assert "11111111-2222-3333-4444-555555555555" in narrow_plain
+    assert "SBHT-103C" in narrow_plain
+    assert "Temp: 22.45 °C" in narrow_plain
+    assert "…" not in narrow_plain
 
     # Wide TTY (140 cols) -> table layout, UUID completely untruncated
     # Also verify under FORCE_COLOR=1 + TERM=dumb (GitHub Actions runner env) so Rich
@@ -140,10 +149,11 @@ def test_scan_command_tty_responsive_cards_and_table(monkeypatch: pytest.MonkeyP
         env={"FORCE_COLOR": "1", "TERM": "dumb"},
     )
     assert wide.exit_code == 0
-    assert "11111111-2222-3333-4444-555555555555" in wide.stdout
-    assert "CoreBluetooth UUID" in wide.stdout
-    assert "22.45 °C" in wide.stdout
-    assert "98%" in wide.stdout
+    wide_plain = _strip_ansi(wide.stdout)
+    assert "11111111-2222-3333-4444-555555555555" in wide_plain
+    assert "CoreBluetooth UUID" in wide_plain
+    assert "22.45 °C" in wide_plain
+    assert "98%" in wide_plain
 
     # Empty state in human mode reports helpful guidance
     async def fake_empty(
@@ -157,7 +167,7 @@ def test_scan_command_tty_responsive_cards_and_table(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(cli, "scan_devices", fake_empty)
     empty_res = runner.invoke(cli.app, ["scan", "--format", "cards"])
     assert empty_res.exit_code == 0
-    assert "No BTHome (0xFCD2) devices detected" in empty_res.output
+    assert "No BTHome (0xFCD2) devices detected" in _strip_ansi(empty_res.output)
 
 
 def test_scan_command_jsonl_tsv_uuids_and_early_exit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -494,8 +504,9 @@ def test_bare_shelly_ctl_launches_tui_on_tty_and_prints_help_on_non_tty(
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
     non_tty = runner.invoke(cli.app, [])
     assert non_tty.exit_code == 0
-    assert "Usage:" in non_tty.stdout
-    assert "scan" in non_tty.stdout
+    non_tty_plain = _strip_ansi(non_tty.stdout)
+    assert "Usage:" in non_tty_plain
+    assert "scan" in non_tty_plain
     assert launched == []
 
     # Interactive TTY launches the TUI directly
@@ -511,15 +522,16 @@ def test_standalone_tui_script_entrypoint(monkeypatch: pytest.MonkeyPatch) -> No
 
     help_res = runner.invoke(tui_mod.tui_cli, ["--help"])
     assert help_res.exit_code == 0
-    assert "--uuid" in help_res.stdout
-    assert "--timeout" in help_res.stdout
-    assert "--no-scan" in help_res.stdout
+    help_plain = _strip_ansi(help_res.stdout)
+    assert "--uuid" in help_plain
+    assert "--timeout" in help_plain
+    assert "--no-scan" in help_plain
 
     # Non-TTY exits with code 2
     monkeypatch.setattr(tui_mod, "_is_interactive_tty", lambda: False)
     non_tty = runner.invoke(tui_mod.tui_cli, [])
     assert non_tty.exit_code == 2
-    assert "interactive terminal" in non_tty.output
+    assert "interactive terminal" in _strip_ansi(non_tty.output)
 
     # TTY launches ShellyTuiApp with parsed arguments
     launched: dict[str, Any] = {}
@@ -617,7 +629,7 @@ def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
     # Refuses to overwrite without --force
     dup_init = runner.invoke(cli.app, ["contract", "init", str(contract_path)])
     assert dup_init.exit_code == 1
-    assert "already exists" in dup_init.output
+    assert "already exists" in _strip_ansi(dup_init.output)
 
     # add-device
     add_res = runner.invoke(
@@ -639,7 +651,7 @@ def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
         ],
     )
     assert add_res.exit_code == 0
-    assert "AA:BB:CC:DD:EE:01" in add_res.stdout
+    assert "AA:BB:CC:DD:EE:01" in _strip_ansi(add_res.stdout)
 
     # validate (--json and text)
     val_json = runner.invoke(cli.app, ["contract", "validate", str(contract_path), "--json"])
@@ -654,7 +666,7 @@ def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
 
     val_text = runner.invoke(cli.app, ["contract", "validate", str(contract_path)])
     assert val_text.exit_code == 0
-    assert "Valid contract v1" in val_text.stdout
+    assert "Valid contract v1" in _strip_ansi(val_text.stdout)
 
     # Invalid tag format fails cleanly
     bad_tag = runner.invoke(
@@ -674,16 +686,16 @@ def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
         ],
     )
     assert bad_tag.exit_code == 1
-    assert "key=value" in bad_tag.output
+    assert "key=value" in _strip_ansi(bad_tag.output)
 
     # remove-device
     rm_res = runner.invoke(cli.app, ["contract", "remove-device", str(contract_path), "desk-ht"])
     assert rm_res.exit_code == 0
-    assert "Removed device" in rm_res.stdout
+    assert "Removed device" in _strip_ansi(rm_res.stdout)
 
     rm_missing = runner.invoke(cli.app, ["contract", "remove-device", str(contract_path), "desk-ht"])
     assert rm_missing.exit_code == 1
-    assert "not found" in rm_missing.output
+    assert "not found" in _strip_ansi(rm_missing.output)
 
     # validate catches invalid contract
     bad_path = tmp_path / "bad.yaml"
