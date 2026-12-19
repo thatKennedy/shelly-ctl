@@ -27,7 +27,12 @@ from shelly_ctl.scanner import BTHomeReading, ScannedDevice
 FULL_UUID = "040FE5FB-C35F-4F1D-E6D3-773F3D07A1B2"
 
 
-def _sample_device(*, illuminance: float | None = None, encrypted: bool = False) -> ScannedDevice:
+def _sample_device(
+    *,
+    illuminance: float | None = None,
+    encrypted: bool = False,
+    ble_mac: str | None = "C0:2C:ED:43:A2:64",
+) -> ScannedDevice:
     return ScannedDevice(
         uuid=FULL_UUID,
         name="SBHT-103C",
@@ -38,6 +43,7 @@ def _sample_device(*, illuminance: float | None = None, encrypted: bool = False)
         battery=None if encrypted else 100,
         packet_id=19,
         encrypted=encrypted,
+        ble_mac=ble_mac,
         last_seen=datetime(2026, 12, 13, 13, 46, 10, tzinfo=timezone.utc),
         packet_count=4,
     )
@@ -136,6 +142,7 @@ def test_serialize_scan_json_and_jsonl() -> None:
     assert len(data["devices"]) == 1
     entry = data["devices"][0]
     assert entry["uuid"] == FULL_UUID
+    assert entry["ble_mac"] == "C0:2C:ED:43:A2:64"
     assert entry["rssi_dbm"] == -79
     assert entry["temperature_c"] == pytest.approx(21.4)
     assert entry["humidity_pct"] == pytest.approx(31.2)
@@ -163,6 +170,7 @@ def test_serialize_scan_json_and_jsonl() -> None:
     ev = json.loads(event_line)
     assert ev["event"] == "discovered"
     assert ev["uuid"] == FULL_UUID
+    assert ev["ble_mac"] == "C0:2C:ED:43:A2:64"
     assert ev["temperature_c"] == pytest.approx(21.4)
 
     done_line = serialize_scan_complete_jsonl(elapsed_s=12.3, stopped_early=True, device_count=1)
@@ -185,13 +193,15 @@ def test_serialize_tsv_uuids_and_error_json() -> None:
     lines = tsv.splitlines()
     assert len(lines) == 2
     assert lines[0].startswith("UUID\tNAME\tTEMP_C\t")
+    assert lines[0].endswith("\tBLE_MAC")
     cols = lines[1].split("\t")
-    assert len(cols) == 11
+    assert len(cols) == 12
     assert cols[0] == FULL_UUID
     assert cols[1] == "SBHT 103C Room"
     assert cols[2] == "21.40"
     assert cols[4] == ""  # illuminance is None
     assert cols[9] == "false"
+    assert cols[11] == "C0:2C:ED:43:A2:64"
 
     assert serialize_scan_uuids([dev]) == FULL_UUID
     assert serialize_scan_uuids([]) == ""

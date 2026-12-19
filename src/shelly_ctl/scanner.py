@@ -13,17 +13,19 @@ from typing import Any
 from bleak import BleakScanner
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
-from bthome_ble import BTHomeBluetoothDeviceData
-from bthome_ble.parser import EncryptionScheme
-from habluetooth import BluetoothServiceInfoBleak
 
+from shelly_ctl.bthome import (
+    SHELLY_MANUFACTURER_ID,
+    extract_mac_from_address,
+    parse_bthome_v2,
+    parse_shelly_manufacturer_data,
+)
 from shelly_ctl.logging_config import log_event
 
 logger = logging.getLogger(__name__)
 
 BTHOME_SERVICE_UUID = "0000fcd2-0000-1000-8000-00805f9b34fb"
 BTHOME_SHORT_UUID = "fcd2"
-SHELLY_MANUFACTURER_ID = 0x0BA9
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class BTHomeReading:
     encrypted: bool = False
     connectable: bool | None = None
     ble_pairing_mode: bool | None = None
+    ble_mac: str | None = None
     raw_service_data: bytes = b""
 
 
@@ -61,6 +64,7 @@ class ScannedDevice:
     encrypted: bool = False
     connectable: bool | None = None
     ble_pairing_mode: bool | None = None
+    ble_mac: str | None = None
     last_seen: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     packet_count: int = 1
     ble_device: BLEDevice | None = field(default=None, repr=False, compare=False)
@@ -116,31 +120,8 @@ def _extract_is_connectable(advertisement_data: AdvertisementData) -> bool | Non
 
 
 def _extract_ble_pairing_mode(manufacturer_data: dict[int, bytes]) -> bool | None:
-    """Detect SBHT-103C `bLE` GATT pairing mode from Shelly 0x0BA9 manufacturer data.
-
-    Shelly's 0x0BA9 payload begins with block type 0x01 followed by a flags byte:
-    0x01 in normal / SEt mode, and 0x11 (bit 4 set) in active `bLE` pairing mode.
-    """
-    payload = manufacturer_data.get(SHELLY_MANUFACTURER_ID)
-    if payload is None or len(payload) < 2 or payload[0] != 0x01:
-        return None
-    return bool(payload[1] & 0x10)
-
-
-def _extract_numeric(
-    entity_values: dict[Any, Any],
-    prefix: str,
-) -> float | None:
-    """Extract a numeric value by exact key match or prefix fallback from SensorUpdate."""
-    for key, sensor_val in entity_values.items():
-        key_name = getattr(key, "key", str(key))
-        if key_name == prefix and isinstance(sensor_val.native_value, (int, float)):
-            return float(sensor_val.native_value)
-    for key, sensor_val in entity_values.items():
-        key_name = getattr(key, "key", str(key))
-        if key_name.startswith(f"{prefix}_") and isinstance(sensor_val.native_value, (int, float)):
-            return float(sensor_val.native_value)
-    return None
+    """Detect SBHT-103C `bLE` GATT pairing mode from Shelly 0x0BA9 manufacturer data."""
+    return parse_shelly_manufacturer_data(manufacturer_data.get(SHELLY_MANUFACTURER_ID)).ble_pairing_mode
 
 
 def decode_bthome_advertisement(
@@ -155,58 +136,40 @@ def decode_bthome_advertisement(
     if BTHOME_SERVICE_UUID not in service_data:
         return None
 
+    raw_bthome = service_data[BTHOME_SERVICE_UUID]
+    parsed = parse_bthome_v2(raw_bthome)
+    if parsed is None:
+        return None
+
     now_mono = time.monotonic() if timestamp is None else timestamp
     now_utc = datetime.now(timezone.utc) if seen_at is None else seen_at
 
-    # Coerce to exact built-in Python types: macOS CoreBluetooth (PyObjC) can surface
-    # str/int subclasses (e.g. objc.pyobjc_unicode) that Cython-compiled habluetooth rejects.
+    # Coerce PyObjC subclasses (e.g. objc.pyobjc_unicode, NSNumber) to exact Python builtins.
     display_name = str(advertisement_data.local_name or device.name or "Unknown BTHome")
     address = str(device.address)
     rssi = int(advertisement_data.rssi)
-    tx_power = int(advertisement_data.tx_power) if advertisement_data.tx_power is not None else None
     manufacturer_data = {
         int(company_id): bytes(payload)
         for company_id, payload in (advertisement_data.manufacturer_data or {}).items()
     }
-    service_uuids = [str(u).lower() for u in (advertisement_data.service_uuids or [])]
-    if BTHOME_SERVICE_UUID not in service_uuids:
-        service_uuids.append(BTHOME_SERVICE_UUID)
 
     connectable = _extract_is_connectable(advertisement_data)
-    ble_pairing_mode = _extract_ble_pairing_mode(manufacturer_data)
+    shelly_mfg = parse_shelly_manufacturer_data(manufacturer_data.get(SHELLY_MANUFACTURER_ID))
+    ble_mac = shelly_mfg.ble_mac or extract_mac_from_address(address)
 
-    service_info = BluetoothServiceInfoBleak(
-        name=display_name,
-        address=address,
-        rssi=rssi,
-        manufacturer_data=manufacturer_data,
-        service_data=service_data,
-        service_uuids=service_uuids,
-        source="local",
-        device=device,
-        advertisement=advertisement_data,
-        connectable=bool(connectable),
-        time=float(now_mono),
-        tx_power=tx_power,
-    )
-
-    parser = BTHomeBluetoothDeviceData()
-    if not parser.supported(service_info):
-        return None
-
-    update = parser.update(service_info)
-    encrypted = parser.encryption_scheme != EncryptionScheme.NONE
-
-    temperature = _extract_numeric(update.entity_values, "temperature")
-    humidity = _extract_numeric(update.entity_values, "humidity")
-    illuminance = _extract_numeric(update.entity_values, "illuminance")
-    battery_raw = _extract_numeric(update.entity_values, "battery")
-    packet_id_raw = _extract_numeric(update.entity_values, "packet_id")
-
-    battery = int(round(battery_raw)) if battery_raw is not None else None
-    packet_id = int(packet_id_raw) if packet_id_raw is not None else None
-    if packet_id is None and parser.packet_id is not None:
-        packet_id = int(parser.packet_id)
+    if parsed.unknown_object_id is not None:
+        log_event(
+            logger,
+            logging.DEBUG,
+            "bthome.unknown_object_id",
+            f"Stopped BTHome v2 parsing at unknown object ID 0x{parsed.unknown_object_id:02X}",
+            data={
+                "address": address,
+                "name": display_name,
+                "object_id": f"0x{parsed.unknown_object_id:02X}",
+                "raw_hex": raw_bthome.hex(),
+            },
+        )
 
     return BTHomeReading(
         uuid=address,
@@ -214,15 +177,16 @@ def decode_bthome_advertisement(
         rssi=rssi,
         timestamp=now_mono,
         seen_at=now_utc,
-        temperature=temperature,
-        humidity=humidity,
-        illuminance=illuminance,
-        battery=battery,
-        packet_id=packet_id,
-        encrypted=encrypted,
+        temperature=parsed.temperature,
+        humidity=parsed.humidity,
+        illuminance=parsed.illuminance,
+        battery=parsed.battery,
+        packet_id=parsed.packet_id,
+        encrypted=parsed.encrypted,
         connectable=connectable,
-        ble_pairing_mode=ble_pairing_mode,
-        raw_service_data=service_data[BTHOME_SERVICE_UUID],
+        ble_pairing_mode=shelly_mfg.ble_pairing_mode,
+        ble_mac=ble_mac,
+        raw_service_data=raw_bthome,
     )
 
 
@@ -306,6 +270,7 @@ async def scan_devices(
         raise ValueError("stop_after must be at least 1")
 
     discovered: dict[str, ScannedDevice] = {}
+    shelly_mac_cache: dict[str, str] = {}
     stop_event = asyncio.Event()
     started = time.monotonic()
     interrupted = False
@@ -321,6 +286,23 @@ async def scan_devices(
     def _on_detection(device: BLEDevice, advertisement_data: AdvertisementData) -> None:
         if stop_event.is_set():
             return
+
+        # CoreBluetooth can deliver Shelly 0x0BA9 (SCAN_RSP with hardware ble_mac) in a
+        # separate callback from 0xFCD2 BTHome telemetry; cache and backfill per UUID.
+        addr_key = str(getattr(device, "address", "")).upper()
+        raw_mfg = advertisement_data.manufacturer_data or {}
+        if SHELLY_MANUFACTURER_ID in raw_mfg:
+            shelly_mfg = parse_shelly_manufacturer_data(bytes(raw_mfg[SHELLY_MANUFACTURER_ID]))
+            if shelly_mfg.ble_mac:
+                shelly_mac_cache[addr_key] = shelly_mfg.ble_mac
+                if addr_key in discovered and discovered[addr_key].ble_mac is None:
+                    discovered[addr_key].ble_mac = shelly_mfg.ble_mac
+            if (
+                shelly_mfg.ble_pairing_mode is not None
+                and addr_key in discovered
+                and discovered[addr_key].ble_pairing_mode is None
+            ):
+                discovered[addr_key].ble_pairing_mode = shelly_mfg.ble_pairing_mode
 
         try:
             reading = decode_bthome_advertisement(device, advertisement_data)
@@ -342,6 +324,25 @@ async def scan_devices(
             return
 
         key = reading.uuid.upper()
+        resolved_mac = reading.ble_mac or shelly_mac_cache.get(key)
+        if resolved_mac and reading.ble_mac is None:
+            reading = BTHomeReading(
+                uuid=reading.uuid,
+                name=reading.name,
+                rssi=reading.rssi,
+                timestamp=reading.timestamp,
+                seen_at=reading.seen_at,
+                temperature=reading.temperature,
+                humidity=reading.humidity,
+                illuminance=reading.illuminance,
+                battery=reading.battery,
+                packet_id=reading.packet_id,
+                encrypted=reading.encrypted,
+                connectable=reading.connectable,
+                ble_pairing_mode=reading.ble_pairing_mode,
+                ble_mac=resolved_mac,
+                raw_service_data=reading.raw_service_data,
+            )
         existing = discovered.get(key)
         if existing is None:
             event = "discovered"
@@ -357,6 +358,7 @@ async def scan_devices(
                 encrypted=reading.encrypted,
                 connectable=reading.connectable,
                 ble_pairing_mode=reading.ble_pairing_mode,
+                ble_mac=resolved_mac,
                 last_seen=reading.seen_at,
                 packet_count=1,
                 ble_device=device,
@@ -369,6 +371,7 @@ async def scan_devices(
                 f"Discovered {scanned.name} ({scanned.uuid}, {scanned.rssi} dBm)",
                 data={
                     "uuid": scanned.uuid,
+                    "ble_mac": scanned.ble_mac,
                     "name": scanned.name,
                     "rssi": scanned.rssi,
                     "temperature_c": scanned.temperature,
@@ -387,6 +390,8 @@ async def scan_devices(
             existing.last_seen = reading.seen_at
             existing.packet_count += 1
             existing.ble_device = device
+            if reading.ble_mac is not None:
+                existing.ble_mac = reading.ble_mac
             if reading.connectable is not None:
                 existing.connectable = reading.connectable
             if reading.ble_pairing_mode is not None:

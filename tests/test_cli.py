@@ -584,3 +584,95 @@ def test_cli_file_logging_and_logs_command(
         assert bad_lvl.exit_code == 2
     finally:
         shutdown_logging()
+
+
+def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
+    contract_path = tmp_path / "contract.yaml"
+
+    # init
+    init_res = runner.invoke(
+        cli.app,
+        ["contract", "init", str(contract_path), "--topic-prefix", "home/sensors", "--no-publish-unregistered-seen"],
+    )
+    assert init_res.exit_code == 0
+    assert contract_path.is_file()
+
+    # Refuses to overwrite without --force
+    dup_init = runner.invoke(cli.app, ["contract", "init", str(contract_path)])
+    assert dup_init.exit_code == 1
+    assert "already exists" in dup_init.output
+
+    # add-device
+    add_res = runner.invoke(
+        cli.app,
+        [
+            "contract",
+            "add-device",
+            str(contract_path),
+            "--alias",
+            "desk-ht",
+            "--model",
+            "SBHT-103C",
+            "--mac",
+            "c0:2c:ed:43:a2:64",
+            "--tag",
+            "location=desk",
+            "--tag",
+            "role=ambient",
+        ],
+    )
+    assert add_res.exit_code == 0
+    assert "C0:2C:ED:43:A2:64" in add_res.stdout
+
+    # validate (--json and text)
+    val_json = runner.invoke(cli.app, ["contract", "validate", str(contract_path), "--json"])
+    assert val_json.exit_code == 0
+    payload = json.loads(val_json.stdout)
+    assert payload["ok"] is True
+    assert payload["device_count"] == 1
+    assert payload["contract"]["mqtt"]["topic_prefix"] == "home/sensors"
+    assert payload["contract"]["mqtt"]["retain"] is False
+    assert payload["contract"]["bridge"]["publish_unregistered_seen"] is False
+    assert payload["contract"]["devices"][0]["tags"] == {"location": "desk", "role": "ambient"}
+
+    val_text = runner.invoke(cli.app, ["contract", "validate", str(contract_path)])
+    assert val_text.exit_code == 0
+    assert "Valid contract v1" in val_text.stdout
+
+    # Invalid tag format fails cleanly
+    bad_tag = runner.invoke(
+        cli.app,
+        [
+            "contract",
+            "add-device",
+            str(contract_path),
+            "--alias",
+            "freezer",
+            "--model",
+            "BLU-HT-ZB",
+            "--mac",
+            "AA:BB:CC:DD:EE:FF",
+            "--tag",
+            "not-key-value",
+        ],
+    )
+    assert bad_tag.exit_code == 1
+    assert "key=value" in bad_tag.output
+
+    # remove-device
+    rm_res = runner.invoke(cli.app, ["contract", "remove-device", str(contract_path), "desk-ht"])
+    assert rm_res.exit_code == 0
+    assert "Removed device" in rm_res.stdout
+
+    rm_missing = runner.invoke(cli.app, ["contract", "remove-device", str(contract_path), "desk-ht"])
+    assert rm_missing.exit_code == 1
+    assert "not found" in rm_missing.output
+
+    # validate catches invalid contract
+    bad_path = tmp_path / "bad.yaml"
+    bad_path.write_text("schema_version: 99\n", encoding="utf-8")
+    bad_val = runner.invoke(cli.app, ["contract", "validate", str(bad_path), "--json"])
+    assert bad_val.exit_code == 1
+    bad_payload = json.loads(bad_val.stdout)
+    assert bad_payload["ok"] is False
+    assert bad_payload["errors"]

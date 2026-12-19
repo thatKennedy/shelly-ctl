@@ -275,3 +275,51 @@ async def test_tui_mirrors_activity_and_errors_to_structured_log(tmp_path: Any) 
     assert ble_err["error"]["type"] == "BleakError"
     assert "CoreBluetooth unavailable" in ble_err["error"]["message"]
     assert "BleakError" in ble_err["error"]["traceback"]
+
+
+async def test_tui_displays_ble_mac_and_passive_only_notice_for_non_display_ht() -> None:
+    freezer_dev = ScannedDevice(
+        uuid="11111111-2222-3333-4444-555555555555",
+        name="SBHT-003C",
+        rssi=-76,
+        temperature=-18.4,
+        humidity=42.0,
+        battery=100,
+        packet_id=11,
+        ble_mac="AA:BB:CC:DD:EE:FF",
+        last_seen=datetime(2026, 12, 19, 20, 0, 0, tzinfo=timezone.utc),
+        packet_count=2,
+    )
+
+    async def fake_scan(timeout: float = 60.0, *, on_update: Any = None) -> list[ScannedDevice]:
+        if on_update:
+            on_update(
+                "discovered",
+                freezer_dev,
+                BTHomeReading(
+                    uuid=freezer_dev.uuid,
+                    name=freezer_dev.name,
+                    rssi=freezer_dev.rssi,
+                    timestamp=1.0,
+                    seen_at=freezer_dev.last_seen,
+                    temperature=freezer_dev.temperature,
+                    humidity=freezer_dev.humidity,
+                    battery=freezer_dev.battery,
+                    packet_id=freezer_dev.packet_id,
+                    ble_mac=freezer_dev.ble_mac,
+                ),
+            )
+        return [freezer_dev]
+
+    app = ShellyTuiApp(autostart_scan=True, scan_fn=fake_scan)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        summary_text = str(app.query_one("#device-summary", Static).render())
+        assert "AA:BB:CC:DD:EE:FF" in summary_text
+
+        gatt_text = str(app.query_one("#gatt-telemetry", Static).render())
+        assert "Passive-only sensor" in gatt_text
+        assert "SBHT-103C" in gatt_text

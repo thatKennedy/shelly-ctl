@@ -105,6 +105,14 @@ def _call_gatt_fn(
     return fn(*args)
 
 
+def _is_non_display_ht_device(dev: ScannedDevice) -> bool:
+    """Return True when a discovered device looks like a passive-only non-display BLU H&T."""
+    upper = dev.name.upper()
+    if "103C" in upper or "DISPLAY" in upper:
+        return False
+    return "SBHT-" in upper or "BLU H&T" in upper or "BLU HT" in upper
+
+
 def _ble_error_hints(*, gatt: bool) -> list[str]:
     hints = [
         "Verify Bluetooth is enabled and your terminal has Bluetooth permission "
@@ -514,6 +522,9 @@ class ShellyTuiApp(App[None]):
             text.append("  [bLE Ready]", style="bold green")
         text.append("  ")
         text.append(dev.uuid, style="cyan")
+        if dev.ble_mac:
+            text.append("  MAC: ", style="dim")
+            text.append(dev.ble_mac, style="magenta")
         text.append("\n")
         if dev.packet_count == 0:
             text.append("No passive BTHome packets yet (preselected by UUID).", style="dim")
@@ -542,9 +553,15 @@ class ShellyTuiApp(App[None]):
 
         inspected = self._inspected.get(dev.uuid.upper())
         if inspected is None:
-            gatt_box.update(
-                "Not inspected yet. Put device in [bold]bLE[/bold] mode (1x SEt -> 4x bLE) and press [bold]Inspect (i)[/bold]."
-            )
+            if _is_non_display_ht_device(dev):
+                gatt_box.update(
+                    "[yellow]Passive-only sensor detected.[/yellow] GATT commands "
+                    "(Inspect / Sync Time / Settings) apply to [bold]SBHT-103C (Display ZB)[/bold] only."
+                )
+            else:
+                gatt_box.update(
+                    "Not inspected yet. Put device in [bold]bLE[/bold] mode (1x SEt -> 4x bLE) and press [bold]Inspect (i)[/bold]."
+                )
         else:
             lines: list[str] = []
             c1 = inspected.values.get("battery_cell_1")

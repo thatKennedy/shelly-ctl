@@ -1,15 +1,18 @@
 # shelly-ctl
 
-A macOS Python CLI for discovering, monitoring, diagnosing, and configuring **Shelly BLU** Bluetooth Low Energy devices—starting with the **Shelly BLU H&T Display ZB** (`SBHT-103C`, including the White colorway SKU EAN `3800238073121`).
+A macOS/Linux Python CLI & Textual TUI for discovering, monitoring, commissioning, and bridging **Shelly BLU** Bluetooth Low Energy devices—supporting the **Shelly BLU H&T Display ZB** (`SBHT-103C`, full GATT + passive BTHome v2) and **Shelly BLU H&T ZB** (no display, IP54, passive BTHome v2).
+
+See [`docs/devices.md`](docs/devices.md) for the full supported device matrix, physical button reference, and step-by-step commissioning checklists for both devices.
 
 ## Features
 
-- **Passive BTHome v2 Scanning (`0xFCD2`)**: Discover nearby Shelly BLU devices and decode temperature, humidity, illuminance (lux), battery percentage, packet ID, and RSSI.
-- **GATT Diagnostics (`inspect`)**: Read all `SBHT-103C` configuration characteristics plus individual coin-cell voltages (`0.01 V` resolution) and cell voltage delta.
-- **Clock & Timezone Sync (`sync-time`)**: Sync local system UTC epoch, local timezone UTC offset (minutes), and optional `12h`/`24h` clock format.
-- **Display & Radio Configuration (`set-units`, `config`)**: Toggle °C/°F units, inverted e-paper display, power-saver mode, and the Zigbee 3.0 radio.
+- **Pure-Python Passive BTHome v2 Scanning (`0xFCD2`) & Hardware `ble_mac`**: Zero-compiler pure-Python BTHome v2 decoder extracting temperature, humidity, illuminance (lux), battery %, packet ID, RSSI, and Shelly `0x0BA9` hardware `ble_mac` (so CoreBluetooth UUIDs map cleanly across Macs and Linux).
+- **GATT Diagnostics (`inspect`, `SBHT-103C`)**: Read all `SBHT-103C` configuration characteristics plus individual coin-cell voltages (`0.01 V` resolution) and cell voltage delta.
+- **Clock & Timezone Sync (`sync-time`, `SBHT-103C`)**: Sync local system UTC epoch, local timezone UTC offset (minutes), and optional `12h`/`24h` clock format (auto-handling firmware `v1.1.x` negative-offset bugs).
+- **Display & Radio Configuration (`set-units`, `config`, `SBHT-103C`)**: Toggle °C/°F units, inverted e-paper display, power-saver mode, and the Zigbee 3.0 radio.
 - **Signal & Cadence Monitor (`monitor`)**: Passively track a specific device UUID to inspect packet counts, unique broadcasts, min/avg/max RSSI, and broadcast intervals.
-- **Interactive Terminal UI (`tui`)**: Keyboard- and mouse-driven Textual TUI wrapping passive scanning, GATT inspection, time sync, schema-driven `SBHT-103C` settings toggles, and a live copyable equivalent CLI command bar.
+- **Versioned Bridge Contract (`contract`)**: Initialize, validate, and atomically edit `contract.yaml` (`schema_version: 1`) files shared with MQTT telemetry pipelines.
+- **Single-Command Interactive TUI (`shelly-ctl`)**: Running bare `shelly-ctl` in an interactive terminal launches the Textual TUI directly (or prints help when piped/non-TTY).
 
 ## Requirements
 
@@ -36,22 +39,19 @@ uv run shelly-ctl --help
 
 ## Usage
 
-### Interactive Terminal UI (`uv run tui`) — Primary Human Interface
+### Interactive Terminal UI (`uv run shelly-ctl`) — Primary Human Interface
 
-Launch the Textual TUI from the repository root to scan live, inspect GATT and coin-cell telemetry, toggle `SBHT-103C` settings, and copy the equivalent CLI command:
+Launch the Textual TUI from the repository root (or simply `shelly-ctl` when installed via `uv tool install`) to scan live, inspect GATT and coin-cell telemetry, toggle `SBHT-103C` settings, and copy the equivalent CLI command:
 
 ```bash
-# Primary entrypoint (auto-starts a 60s passive scan)
-uv run tui
-
-# Or run bare `shelly-ctl` in an interactive terminal
+# Primary entrypoint in an interactive terminal (auto-starts a 60s passive scan)
 uv run shelly-ctl
 
 # Preselect a known device UUID without waiting for a BTHome broadcast
-uv run tui --uuid <COREBLUETOOTH-UUID> --no-scan
+uv run shelly-ctl tui --uuid <COREBLUETOOTH-UUID> --no-scan
 ```
 
-Keybindings: `s` Scan/Stop · `i` Inspect GATT · `t` Sync Time · `a` Apply Settings · `c` Copy CLI command · `q` Quit. (`uv run tui` and `shelly-ctl tui` require an interactive TTY; non-TTY invocations exit with code `2`.)
+Keybindings: `s` Scan/Stop · `i` Inspect GATT · `t` Sync Time · `a` Apply Settings · `c` Copy CLI command · `q` Quit. (`shelly-ctl tui` requires an interactive TTY; non-TTY invocations exit with code `2`, while bare `shelly-ctl` prints help in non-TTY scripts.)
 
 ---
 
@@ -137,9 +137,30 @@ Passively listen to BTHome v2 broadcasts from a specific CoreBluetooth UUID (pre
 uv run shelly-ctl monitor <COREBLUETOOTH-UUID> --duration 30
 ```
 
-### 8. Inspect Troubleshooting Logs (`logs`)
+### 8. Manage Bridge Contracts (`contract`)
 
-Both `uv run tui` and direct `uv run shelly-ctl ...` commands automatically write structured JSONL logs (with per-session IDs, BLE/GATT events, and full tracebacks) to gitignored `.logs/shelly-ctl.jsonl`:
+Initialize, validate, and atomically edit versioned `contract.yaml` (`schema_version: 1`) files keyed by hardware `ble_mac`:
+
+```bash
+# Create a starter contract.yaml (retain defaults to false for state topics)
+uv run shelly-ctl contract init contract.yaml --topic-prefix home/sensors
+
+# Add devices keyed by hardware BLE MAC (from `shelly-ctl scan`)
+uv run shelly-ctl contract add-device contract.yaml \
+  --alias desk-ht --model SBHT-103C --mac C0:2C:ED:43:A2:64 \
+  --tag location=desk --tag role=ambient
+
+# Validate a contract file (or emit JSON for CI / scripts)
+uv run shelly-ctl contract validate contract.yaml
+uv run shelly-ctl contract validate contract.yaml --json
+
+# Remove a device entry atomically
+uv run shelly-ctl contract remove-device contract.yaml desk-ht
+```
+
+### 9. Inspect Troubleshooting Logs (`logs`)
+
+Both interactive TUI sessions and direct `uv run shelly-ctl ...` commands automatically write structured JSONL logs (with per-session IDs, BLE/GATT events, and full tracebacks) to gitignored `.logs/shelly-ctl.jsonl`:
 
 ```bash
 # View recent events (human text in TTY, JSON when piped/captured)
@@ -150,7 +171,7 @@ uv run shelly-ctl logs --level ERROR
 uv run shelly-ctl logs --session <SESSION-ID>
 
 # Enable verbose packet-level debug logs for a TUI or CLI session
-uv run tui --log-level debug
+uv run shelly-ctl tui --log-level debug
 uv run shelly-ctl --log-level debug scan --timeout 60 --first
 ```
 

@@ -22,6 +22,20 @@ from rich.text import Text
 import typer
 
 from shelly_ctl import __version__
+from shelly_ctl.contract import (
+    DEFAULT_TOPIC_PREFIX,
+    BridgeBehaviorConfig,
+    BridgeContract,
+    ContractValidationError,
+    DeviceEntry,
+    MqttContractConfig,
+    contract_to_dict,
+    load_contract,
+    normalize_mac,
+    save_contract,
+    with_device_added,
+    with_device_removed,
+)
 from shelly_ctl.gatt import (
     DEFAULT_GATT_TIMEOUT,
     TimeSyncMode,
@@ -924,3 +938,216 @@ def logs(
         err = entry.get("error")
         if isinstance(err, dict) and err.get("traceback"):
             console.print(Text(str(err["traceback"]).rstrip(), style="red"))
+
+
+contract_app = typer.Typer(
+    name="contract",
+    help="Initialize, validate, and manage versioned `contract.yaml` (v1) bridge files.",
+    no_args_is_help=True,
+)
+app.add_typer(contract_app, name="contract")
+
+
+def _parse_tag_options(tag_items: list[str] | None) -> dict[str, str]:
+    tags: dict[str, str] = {}
+    for raw in tag_items or []:
+        if "=" not in raw:
+            raise ValueError(f"Tag '{raw}' must use key=value format")
+        key, value = raw.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ValueError(f"Tag '{raw}' has an empty key")
+        tags[key] = value
+    return tags
+
+
+@contract_app.command("init")
+def contract_init(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Destination path for the new contract.yaml file."),
+    ] = Path("contract.yaml"),
+    topic_prefix: Annotated[
+        str,
+        typer.Option("--topic-prefix", help="MQTT topic prefix (e.g. 'shelly/blu' or 'home/sensors')."),
+    ] = DEFAULT_TOPIC_PREFIX,
+    retain: Annotated[
+        bool,
+        typer.Option(
+            "--retain/--no-retain",
+            help="Whether to set MQTT retain on {prefix}/{alias}/state telemetry topics (bridge LWT status is always retained).",
+        ),
+    ] = False,
+    publish_unregistered_seen: Annotated[
+        bool,
+        typer.Option(
+            "--publish-unregistered-seen/--no-publish-unregistered-seen",
+            help="Whether to publish unregistered sensors to {prefix}/bridge/seen.",
+        ),
+    ] = True,
+    force: Annotated[
+        bool,
+        typer.Option("--force", "-f", help="Overwrite an existing contract file."),
+    ] = False,
+) -> None:
+    """Create a starter schema_version 1 `contract.yaml` file."""
+    if path.exists() and not force:
+        err_console.print(
+            f"[bold red]File already exists:[/bold red] {path} (pass --force to overwrite)."
+        )
+        raise typer.Exit(code=1)
+
+    contract = BridgeContract(
+        mqtt=MqttContractConfig(topic_prefix=topic_prefix, retain=retain),
+        bridge=BridgeBehaviorConfig(publish_unregistered_seen=publish_unregistered_seen),
+        devices=(),
+    )
+    try:
+        saved = save_contract(contract, path)
+    except ContractValidationError as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Wrote contract v{contract.schema_version}[/bold green] to [cyan]{saved}[/cyan] "
+        f"(prefix={contract.mqtt.topic_prefix!r}, retain={contract.mqtt.retain})."
+    )
+
+
+@contract_app.command("validate")
+def contract_validate(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the contract.yaml file to validate."),
+    ],
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Emit validation result as JSON."),
+    ] = False,
+) -> None:
+    """Validate a `contract.yaml` file against schema_version 1."""
+    if not path.is_file():
+        if as_json:
+            sys.stdout.write(
+                json.dumps({"ok": False, "path": str(path), "errors": [f"File not found: {path}"]}, indent=2)
+                + "\n"
+            )
+            sys.stdout.flush()
+        else:
+            err_console.print(f"[bold red]File not found:[/bold red] {path}")
+        raise typer.Exit(code=1)
+
+    try:
+        contract = load_contract(path)
+    except ContractValidationError as exc:
+        if as_json:
+            sys.stdout.write(
+                json.dumps({"ok": False, "path": str(path), "errors": exc.errors}, indent=2) + "\n"
+            )
+            sys.stdout.flush()
+        else:
+            err_console.print(f"[bold red]Contract validation failed ({path}):[/bold red]")
+            for err_msg in exc.errors:
+                err_console.print(f"  - {err_msg}")
+        raise typer.Exit(code=1) from exc
+
+    if as_json:
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "ok": True,
+                    "path": str(path),
+                    "schema_version": contract.schema_version,
+                    "device_count": len(contract.devices),
+                    "contract": contract_to_dict(contract),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        sys.stdout.flush()
+        return
+
+    console.print(
+        f"[bold green]Valid contract v{contract.schema_version}:[/bold green] [cyan]{path}[/cyan] "
+        f"({len(contract.devices)} device(s), prefix={contract.mqtt.topic_prefix!r}, "
+        f"retain={contract.mqtt.retain})."
+    )
+
+
+@contract_app.command("add-device")
+def contract_add_device(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to contract.yaml to update."),
+    ],
+    alias: Annotated[
+        str,
+        typer.Option("--alias", "-a", help="Unique logical device alias (e.g. 'desk-ht', 'chest-freezer')."),
+    ],
+    model: Annotated[
+        str,
+        typer.Option("--model", "-m", help="Device model identifier (e.g. 'SBHT-103C')."),
+    ],
+    mac: Annotated[
+        str,
+        typer.Option("--mac", help="Hardware BLE MAC address (XX:XX:XX:XX:XX:XX)."),
+    ],
+    tag: Annotated[
+        list[str] | None,
+        typer.Option("--tag", "-t", help="Flat string tag as key=value (repeatable)."),
+    ] = None,
+    replace: Annotated[
+        bool,
+        typer.Option("--replace", help="Replace an existing device entry with the same alias."),
+    ] = False,
+) -> None:
+    """Validate and atomically add (or replace) a device entry in `contract.yaml`."""
+    if not path.is_file():
+        err_console.print(f"[bold red]File not found:[/bold red] {path}")
+        raise typer.Exit(code=1)
+
+    try:
+        parsed_tags = _parse_tag_options(tag)
+        normalized_mac = normalize_mac(mac)
+        contract = load_contract(path)
+        entry = DeviceEntry(alias=alias, model=model, ble_mac=normalized_mac, tags=parsed_tags)
+        updated = with_device_added(contract, entry, replace=replace)
+        save_contract(updated, path)
+    except (ValueError, ContractValidationError) as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Saved device[/bold green] [bold]{entry.alias}[/bold] "
+        f"([magenta]{entry.ble_mac}[/magenta], model={entry.model}) -> [cyan]{path}[/cyan]."
+    )
+
+
+@contract_app.command("remove-device")
+def contract_remove_device(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to contract.yaml to update."),
+    ],
+    alias: Annotated[
+        str,
+        typer.Argument(help="Device alias to remove."),
+    ],
+) -> None:
+    """Remove a device entry by alias and atomically save `contract.yaml`."""
+    if not path.is_file():
+        err_console.print(f"[bold red]File not found:[/bold red] {path}")
+        raise typer.Exit(code=1)
+
+    try:
+        contract = load_contract(path)
+        updated = with_device_removed(contract, alias)
+        save_contract(updated, path)
+    except (KeyError, ContractValidationError) as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Removed device[/bold green] [bold]{alias}[/bold] from [cyan]{path}[/cyan]."
+    )

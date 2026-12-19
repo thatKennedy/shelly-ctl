@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shelly-ctl/shelly-ctl/schemas/contract_v1.json",
+  "title": "shelly-ctl Bridge Contract v1",
+  "description": "Versioned declarative contract shared between shelly-ctl bridge run and downstream telemetry pipelines.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "mqtt", "bridge", "devices"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "mqtt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic_prefix", "state_topic_template", "qos", "retain"],
+      "properties": {
+        "topic_prefix": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/+#][^+#]*[^/+#]$|^[^/+#]$"
+        },
+        "state_topic_template": {
+          "type": "string",
+          "minLength": 1
+        },
+        "qos": {
+          "type": "integer",
+          "enum": [0, 1, 2]
+        },
+        "retain": {
+          "type": "boolean",
+          "default": false,
+          "description": "Controls retain flag on {prefix}/{alias}/state telemetry topics only; {prefix}/bridge/status LWT is always retained."
+        }
+      }
+    },
+    "bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deduplicate_packet_id", "publish_unregistered_seen"],
+      "properties": {
+        "deduplicate_packet_id": {
+          "type": "boolean",
+          "default": true
+        },
+        "publish_unregistered_seen": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alias", "model", "ble_mac"],
+        "properties": {
+          "alias": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "not": {
+              "const": "bridge"
+            }
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ble_mac": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"
+          },
+          "tags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

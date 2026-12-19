@@ -61,6 +61,7 @@ def scanned_device_to_dict(dev: ScannedDevice) -> dict[str, Any]:
     """Convert a ScannedDevice into a stable JSON-serializable dictionary."""
     return {
         "uuid": dev.uuid,
+        "ble_mac": dev.ble_mac,
         "name": dev.name,
         "rssi_dbm": dev.rssi,
         "temperature_c": dev.temperature,
@@ -107,6 +108,7 @@ def serialize_scan_event_jsonl(
         "schema_version": SCHEMA_VERSION,
         "event": event,
         "uuid": dev.uuid,
+        "ble_mac": reading.ble_mac or dev.ble_mac,
         "name": dev.name,
         "rssi_dbm": reading.rssi,
         "temperature_c": reading.temperature,
@@ -165,6 +167,7 @@ def serialize_scan_tsv(devices: list[ScannedDevice]) -> str:
             "PACKETS",
             "ENCRYPTED",
             "LAST_SEEN_UTC",
+            "BLE_MAC",
         ]
     )
     lines = [header]
@@ -183,6 +186,7 @@ def serialize_scan_tsv(devices: list[ScannedDevice]) -> str:
                     _tsv_cell(dev.packet_count),
                     _tsv_cell(dev.encrypted),
                     _tsv_cell(_utc_isoformat(dev.last_seen)),
+                    _tsv_cell(dev.ble_mac),
                 ]
             )
         )
@@ -288,6 +292,9 @@ def render_scan_cards(
             header.append(" [bLE]", style="bold green")
         header.append("  ")
         header.append(dev.uuid, style="cyan")
+        if dev.ble_mac:
+            header.append("  MAC: ", style="dim")
+            header.append(dev.ble_mac, style="magenta")
         renderables.append(header)
 
         metrics = Text("  ")
