@@ -676,3 +676,60 @@ def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
     bad_payload = json.loads(bad_val.stdout)
     assert bad_payload["ok"] is False
     assert bad_payload["errors"]
+
+
+def test_bridge_run_cli_validation_and_invocation(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    missing = runner.invoke(cli.app, ["bridge", "run", "--contract", str(tmp_path / "nope.yaml")])
+    assert missing.exit_code == 1
+    assert "Contract file not found" in missing.output
+
+    bad_path = tmp_path / "bad.yaml"
+    bad_path.write_text("schema_version: 2\n", encoding="utf-8")
+    bad_res = runner.invoke(cli.app, ["bridge", "run", "--contract", str(bad_path)])
+    assert bad_res.exit_code == 1
+    assert "Invalid bridge contract" in bad_res.output
+
+    valid_path = tmp_path / "contract.yaml"
+    init_res = runner.invoke(cli.app, ["contract", "init", str(valid_path), "--topic-prefix", "home/sensors"])
+    assert init_res.exit_code == 0
+
+    captured: dict[str, Any] = {}
+
+    class FakeBridgeRuntime:
+        def __init__(self, contract_path: Any, *, mqtt_config: Any, read_only: bool) -> None:
+            from shelly_ctl.contract import load_contract
+
+            captured["contract_path"] = contract_path
+            captured["mqtt_config"] = mqtt_config
+            captured["read_only"] = read_only
+            self.contract = load_contract(contract_path)
+
+        async def run(self) -> None:
+            captured["ran"] = True
+
+    monkeypatch.setattr(cli, "BridgeRuntime", FakeBridgeRuntime)
+    ok_res = runner.invoke(
+        cli.app,
+        [
+            "bridge",
+            "run",
+            "--contract",
+            str(valid_path),
+            "--mqtt-host",
+            "10.0.0.170",
+            "--mqtt-port",
+            "1884",
+            "--mqtt-username",
+            "shelly_bridge",
+            "--read-only",
+        ],
+    )
+    assert ok_res.exit_code == 0
+    assert captured["ran"] is True
+    assert captured["read_only"] is True
+    assert captured["mqtt_config"].host == "10.0.0.170"
+    assert captured["mqtt_config"].port == 1884
+    assert captured["mqtt_config"].username == "shelly_bridge"

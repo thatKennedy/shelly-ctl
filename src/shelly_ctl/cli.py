@@ -22,6 +22,7 @@ from rich.text import Text
 import typer
 
 from shelly_ctl import __version__
+from shelly_ctl.bridge import BridgeRuntime, MqttConnectionConfig
 from shelly_ctl.contract import (
     DEFAULT_TOPIC_PREFIX,
     BridgeBehaviorConfig,
@@ -1151,3 +1152,100 @@ def contract_remove_device(
     console.print(
         f"[bold green]Removed device[/bold green] [bold]{alias}[/bold] from [cyan]{path}[/cyan]."
     )
+
+
+bridge_app = typer.Typer(
+    name="bridge",
+    help="Run and manage the Shelly BLU passive BLE-to-MQTT bridge.",
+    no_args_is_help=True,
+)
+app.add_typer(bridge_app, name="bridge")
+
+
+@bridge_app.command("run")
+def bridge_run(
+    contract: Annotated[
+        Path,
+        typer.Option(
+            "--contract",
+            "-c",
+            envvar="SHELLY_BRIDGE_CONTRACT",
+            help="Path to the schema_version 1 contract.yaml file.",
+        ),
+    ],
+    mqtt_host: Annotated[
+        str,
+        typer.Option("--mqtt-host", envvar="SHELLY_MQTT_HOST", help="MQTT broker hostname or IP."),
+    ] = "127.0.0.1",
+    mqtt_port: Annotated[
+        int,
+        typer.Option("--mqtt-port", envvar="SHELLY_MQTT_PORT", min=1, max=65535, help="MQTT broker port."),
+    ] = 1883,
+    mqtt_username: Annotated[
+        str | None,
+        typer.Option("--mqtt-username", envvar="SHELLY_MQTT_USERNAME", help="Optional MQTT username."),
+    ] = None,
+    mqtt_password: Annotated[
+        str | None,
+        typer.Option("--mqtt-password", envvar="SHELLY_MQTT_PASSWORD", help="Optional MQTT password."),
+    ] = None,
+    mqtt_tls: Annotated[
+        bool,
+        typer.Option("--mqtt-tls/--no-mqtt-tls", envvar="SHELLY_MQTT_TLS", help="Enable TLS for MQTT connection."),
+    ] = False,
+    mqtt_ca_certs: Annotated[
+        str | None,
+        typer.Option("--mqtt-ca-certs", envvar="SHELLY_MQTT_CA_CERTS", help="Optional CA certificate bundle path for MQTT TLS."),
+    ] = None,
+    mqtt_client_id: Annotated[
+        str | None,
+        typer.Option("--mqtt-client-id", envvar="SHELLY_MQTT_CLIENT_ID", help="Optional explicit MQTT client ID."),
+    ] = None,
+    read_only: Annotated[
+        bool,
+        typer.Option(
+            "--read-only",
+            help="Run in GitOps read-only mode (contract mutations over HTTP API are rejected with 403).",
+        ),
+    ] = False,
+) -> None:
+    """Run the headless passive BLE-to-MQTT bridge daemon."""
+    if not contract.is_file():
+        err_console.print(f"[bold red]Contract file not found:[/bold red] {contract}")
+        raise typer.Exit(code=1)
+
+    mqtt_cfg = MqttConnectionConfig(
+        host=mqtt_host,
+        port=mqtt_port,
+        username=mqtt_username,
+        password=mqtt_password,
+        tls=mqtt_tls,
+        tls_ca_certs=mqtt_ca_certs,
+        client_id=mqtt_client_id,
+    )
+
+    try:
+        runtime = BridgeRuntime(
+            contract,
+            mqtt_config=mqtt_cfg,
+            read_only=read_only,
+        )
+    except (ContractValidationError, RuntimeError) as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1) from exc
+
+    err_console.print(
+        f"[bold green]Starting shelly-ctl bridge[/bold green] "
+        f"(contract=[cyan]{contract}[/cyan], devices={len(runtime.contract.devices)}, "
+        f"mqtt={mqtt_host}:{mqtt_port}, prefix={runtime.contract.mqtt.topic_prefix!r}, "
+        f"retain={runtime.contract.mqtt.retain}, read_only={read_only})"
+    )
+
+    try:
+        asyncio.run(runtime.run())
+    except KeyboardInterrupt:
+        pass
+    except Exception as exc:  # noqa: BLE001
+        log_event(logger, logging.ERROR, "bridge.fatal", f"Bridge exited with error: {exc}", exc=exc)
+        err_console.print(f"[bold red]Bridge error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
