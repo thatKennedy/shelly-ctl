@@ -4,8 +4,9 @@ version = "0.2.0"
 description = "CLI & TUI for discovering, commissioning, and bridging Shelly BLU devices (BTHome v2 + GATT)"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [
-    { name = "James", email = "james.hillyer.kennedy@gmail.com" }
+    { name = "James" }
 ]
 keywords = ["shelly", "ble", "bthome", "bluetooth", "mqtt", "cli", "tui"]
 classifiers = [
@@ -34,6 +35,12 @@ bridge = [
     "starlette>=0.46.0",
     "uvicorn>=0.34.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/thatKennedy/shelly-ctl"
+Repository = "https://github.com/thatKennedy/shelly-ctl"
+Issues = "https://github.com/thatKennedy/shelly-ctl/issues"
+Changelog = "https://github.com/thatKennedy/shelly-ctl/blob/main/CHANGELOG.md"
 
 [project.scripts]
 shelly-ctl = "shelly_ctl.cli:app"

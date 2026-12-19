@@ -12,7 +12,7 @@ from shelly_ctl.gatt import InspectResult
 from shelly_ctl.scanner import BTHomeReading, ScannedDevice
 from shelly_ctl.tui import SetupModeModal, ShellyTuiApp, build_cli_command
 
-TEST_UUID = "040FE5FB-C35F-4F1D-E6D3-773F3D078438"
+TEST_UUID = "11111111-2222-3333-4444-555555555501"
 
 
 def _sample_device(

@@ -31,10 +31,10 @@ def test_contract_schema_resource_loads() -> None:
 
 
 def test_normalize_mac_accepts_colons_and_dashes() -> None:
-    assert normalize_mac("c0:2c:ed:43:a2:64") == "C0:2C:ED:43:A2:64"
-    assert normalize_mac("c0-2c-ed-43-a2-64") == "C0:2C:ED:43:A2:64"
+    assert normalize_mac("aa:bb:cc:dd:ee:01") == "AA:BB:CC:DD:EE:01"
+    assert normalize_mac("aa-bb-cc-dd-ee-01") == "AA:BB:CC:DD:EE:01"
     with pytest.raises(ValueError, match="Invalid BLE MAC"):
-        normalize_mac("040FE5FB-C35F-4F1D-E6D3-773F3D078438")
+        normalize_mac("11111111-2222-3333-4444-555555555501")
     with pytest.raises(ValueError, match="Invalid BLE MAC"):
         normalize_mac("GG:00:11:22:33:44")
 
@@ -47,7 +47,7 @@ def test_contract_round_trip_atomic_save_and_lookup(tmp_path: Path) -> None:
             DeviceEntry(
                 alias="desk-ht",
                 model="SBHT-103C",
-                ble_mac="C0:2C:ED:43:A2:64",
+                ble_mac="AA:BB:CC:DD:EE:01",
                 tags={"location": "desk", "role": "ambient"},
             ),
             DeviceEntry(
@@ -71,7 +71,7 @@ def test_contract_round_trip_atomic_save_and_lookup(tmp_path: Path) -> None:
     assert reloaded.state_topic_for("desk-ht") == "home/sensors/desk-ht/state"
     assert reloaded.bridge_status_topic() == "home/sensors/bridge/status"
     assert reloaded.bridge_seen_topic() == "home/sensors/bridge/seen"
-    assert reloaded.device_by_mac("c0-2c-ed-43-a2-64") == contract.devices[0]
+    assert reloaded.device_by_mac("aa-bb-cc-dd-ee-01") == contract.devices[0]
     assert reloaded.device_by_alias("chest-freezer") == contract.devices[1]
     assert reloaded.device_by_mac("invalid") is None
 
@@ -119,23 +119,23 @@ def test_parse_contract_rejects_duplicate_alias_and_mac() -> None:
     raw = {
         "schema_version": 1,
         "devices": [
-            {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "c0:2c:ed:43:a2:64"},
-            {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "C0:2C:ED:43:A2:64"},
+            {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "aa:bb:cc:dd:ee:01"},
+            {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "AA:BB:CC:DD:EE:01"},
         ],
     }
     with pytest.raises(ContractValidationError) as exc_info:
         parse_contract(raw)
     joined = "\n".join(exc_info.value.errors)
     assert "Duplicate device alias 'desk-ht'" in joined
-    assert "Duplicate device ble_mac 'C0:2C:ED:43:A2:64'" in joined
+    assert "Duplicate device ble_mac 'AA:BB:CC:DD:EE:01'" in joined
 
 
 def test_with_device_added_and_removed() -> None:
     base = BridgeContract()
-    d1 = DeviceEntry(alias="desk-ht", model="SBHT-103C", ble_mac="C0:2C:ED:43:A2:64")
+    d1 = DeviceEntry(alias="desk-ht", model="SBHT-103C", ble_mac="AA:BB:CC:DD:EE:01")
     c1 = with_device_added(base, d1)
     assert len(c1.devices) == 1
-    assert contract_to_dict(c1)["devices"][0]["ble_mac"] == "C0:2C:ED:43:A2:64"
+    assert contract_to_dict(c1)["devices"][0]["ble_mac"] == "AA:BB:CC:DD:EE:01"
 
     # Adding duplicate alias fails unless replace=True
     with pytest.raises(ContractValidationError, match="Duplicate device alias"):
@@ -144,7 +144,7 @@ def test_with_device_added_and_removed() -> None:
     d1_updated = DeviceEntry(
         alias="desk-ht",
         model="SBHT-103C",
-        ble_mac="C0:2C:ED:43:A2:64",
+        ble_mac="AA:BB:CC:DD:EE:01",
         tags={"location": "desk"},
     )
     c2 = with_device_added(c1, d1_updated, replace=True)

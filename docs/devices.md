@@ -6,8 +6,8 @@ This document covers the Shelly BLU devices currently in scope for `shelly-ctl`,
 
 | Device | Model / Operating Range | Typical Role | BTHome v2 Telemetry | `shelly-ctl` GATT Commissioning | Verification Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Shelly BLU H&T Display ZB** | `SBHT-103C` (`-10°C` to `40°C`, 30–70% RH, 2× CR2032, e-paper) | Indoor ambient / desk (`desk-ht`) | `temperature`, `humidity`, `illuminance`, `battery`, `packet_id`, `ble_mac` (`0x0BA9` block `0x0a`) | **Supported** (`sbht_103c.yaml`: `inspect`, `sync-time`, `set-units`, `config`) | Verified on hardware (`C0:2C:ED:43:A2:64`, fw `251118/v1.1.9`) |
-| **Shelly BLU H&T ZB** *(no display)* | **`SBHT-203C`**; IP54 (`-20°C` to `60°C`, 0–100% RH, 1× CR2032) | Cold / chest freezer (`chest-freezer`, alarms in `home-server-ops`) | `temperature`, `humidity`, `battery`, `packet_id`, `ble_mac` (`0x0BA9` block `0x0a`) | **Passive BTHome only** *(no screen/clock GATT; do not use `SBHT-103C` GATT commands)* | Verified on hardware (`08:B9:5F:E6:9B:82`) |
+| **Shelly BLU H&T Display ZB** | `SBHT-103C` (`-10°C` to `40°C`, 30–70% RH, 2× CR2032, e-paper) | Indoor ambient / desk (`desk-ht`) | `temperature`, `humidity`, `illuminance`, `battery`, `packet_id`, `ble_mac` (`0x0BA9` block `0x0a`) | **Supported** (`sbht_103c.yaml`: `inspect`, `sync-time`, `set-units`, `config`) | Verified on hardware (fw `251118/v1.1.9`) |
+| **Shelly BLU H&T ZB** *(no display)* | **`SBHT-203C`**; IP54 (`-20°C` to `60°C`, 0–100% RH, 1× CR2032) | Cold / chest freezer (`chest-freezer`) | `temperature`, `humidity`, `battery`, `packet_id`, `ble_mac` (`0x0BA9` block `0x0a`) | **Passive BTHome only** *(no screen/clock GATT; do not use `SBHT-103C` GATT commands)* | Verified on hardware |
 
 > **Important Hardware Guardrails**:
 > - **Do not** place the **BLU H&T Display ZB (`SBHT-103C`)** inside a `-18°C` (0°F) chest freezer—its operating floor is `-10°C` and sub-freezing temperatures freeze the e-paper display. Keep it indoors (e.g. desk/office).
@@ -19,7 +19,7 @@ This document covers the Shelly BLU devices currently in scope for `shelly-ctl`,
 
 macOS CoreBluetooth hides hardware BLE MAC addresses from `BLEDevice.address`, exposing a deterministic per-Mac UUID instead. That UUID **differs from Mac to Mac** (your commissioning laptop and your macOS home server see different CoreBluetooth UUIDs for the exact same physical sensor).
 
-`shelly-ctl` resolves this automatically by extracting the sensor's **6-byte little-endian hardware BLE MAC** from Shelly's `0x0BA9` manufacturer data block `0x0a` (with a Linux/BlueZ MAC fallback when `BLEDevice.address` is already a MAC). Always key devices in `contract.yaml` by their hardware **`ble_mac`** (e.g. `C0:2C:ED:43:A2:64`).
+`shelly-ctl` resolves this automatically by extracting the sensor's **6-byte little-endian hardware BLE MAC** from Shelly's `0x0BA9` manufacturer data block `0x0a` (with a Linux/BlueZ MAC fallback when `BLEDevice.address` is already a MAC). Always key devices in `contract.yaml` by their hardware **`ble_mac`** (e.g. `AA:BB:CC:DD:EE:01`).
 
 ---
 
@@ -31,7 +31,7 @@ macOS CoreBluetooth hides hardware BLE MAC addresses from `BLEDevice.address`, e
    ```
    Confirm:
    - `encrypted: false` (unencrypted BTHome v2)
-   - `ble_mac` is extracted cleanly (e.g., `C0:2C:ED:43:A2:64`)
+   - `ble_mac` is extracted cleanly (e.g., `AA:BB:CC:DD:EE:01`)
    - Temperature, humidity, illuminance (if exposed), and battery % decode properly.
 2. **Enter connectable `bLE` GATT mode**:
    - Press the physical button **1×** so the display shows **`SEt`**.
@@ -50,7 +50,7 @@ macOS CoreBluetooth hides hardware BLE MAC addresses from `BLEDevice.address`, e
 5. **Register in `contract.yaml`**:
    ```bash
    uv run shelly-ctl contract add-device contract.yaml \
-     --alias desk-ht --model SBHT-103C --mac C0:2C:ED:43:A2:64 \
+     --alias desk-ht --model SBHT-103C --mac AA:BB:CC:DD:EE:01 \
      --tag location=desk --tag role=ambient
    ```
 
@@ -93,19 +93,19 @@ Because the non-display **BLU H&T ZB** has no screen or clock, it does **not** r
    - Verify:
      - Advertised local name / model code (`SBHT-203C` on verified hardware)
      - `encrypted: false`
-     - `ble_mac` extracted cleanly from Shelly `0x0BA9` block `0x0a` (e.g. `08:B9:5F:E6:9B:82`)
+     - `ble_mac` extracted cleanly from Shelly `0x0BA9` block `0x0a` (e.g. `AA:BB:CC:DD:EE:02`)
      - `temperature_c`, `humidity_pct`, and `battery_pct` (~100%) decode cleanly on ~60s cadence.
 2. **Optional one-time firmware / radio check (Shelly app)**:
    - Zigbee on Shelly BLU ZB devices is typically **off by default** (and toggled via a multi-press sequence such as `5×` press), so **avoid accidental multi-presses** while waking it.
-   - If you want to check or update firmware before freezer installation, do that once in the Shelly Smart Control / BLE Debug app while keeping **BTHome encryption OFF** for Phase 1.
-3. **In-freezer RF placement test (Phase 1 go/no-go gate from your bridge host)**:
+   - If you want to check or update firmware before freezer installation, do that once in the Shelly Smart Control / BLE Debug app while keeping **BTHome encryption OFF** for passive unencrypted bridging.
+3. **In-freezer RF placement test (go/no-go gate from your bridge host)**:
    - Place the sensor high inside the chest freezer near the rubber lid gasket (optionally with a small desiccant pouch) and close the lid.
-   - Testing with a laptop standing next to the freezer confirms the lid isn't a total Faraday cage, but the **actual Phase 1 go/no-go gate** is measuring sustained RSSI **from the bridge server (e.g., `10.0.0.170`) in its permanent location** (`shelly-ctl monitor` on the server or `shelly-ctl bridge seen --url http://10.0.0.170:8421`):
-     - Confirm RSSI stays comfortably above **`-85 dBm`** across several 60s intervals (giving healthy margin above `-90 dBm` / `NoData` alert thresholds in `home-server-ops`).
+   - Testing with a laptop standing next to the freezer confirms the lid isn't a total Faraday cage, but the **actual go/no-go gate** is measuring sustained RSSI **from your bridge host in its permanent location** (`shelly-ctl monitor` on the server or `shelly-ctl bridge seen --url http://bridge.local:8421`):
+     - Confirm RSSI stays comfortably above **`-85 dBm`** across several 60s intervals (giving healthy margin above `-90 dBm` / `NoData` alert thresholds in your monitoring stack).
 4. **Register in `contract.yaml` & enable alarms**:
    ```bash
    uv run shelly-ctl contract add-device contract.yaml \
-     --alias chest-freezer --model SBHT-203C --mac 08:B9:5F:E6:9B:82 \
+     --alias chest-freezer --model SBHT-203C --mac AA:BB:CC:DD:EE:02 \
      --tag location=basement --tag role=freezer
    ```
-   Then commit to `home-server-ops/configs/home_sensors/contract.yaml` and configure threshold/dead-man alerts in `alerts.yaml`.
+   Then deploy `contract.yaml` to your bridge host (or apply via `shelly-ctl bridge apply`) and configure threshold / stale-sensor alerts in your observability stack.

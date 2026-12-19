@@ -625,7 +625,7 @@ def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
             "--model",
             "SBHT-103C",
             "--mac",
-            "c0:2c:ed:43:a2:64",
+            "aa:bb:cc:dd:ee:01",
             "--tag",
             "location=desk",
             "--tag",
@@ -633,7 +633,7 @@ def test_contract_cli_init_add_validate_remove(tmp_path: Any) -> None:
         ],
     )
     assert add_res.exit_code == 0
-    assert "C0:2C:ED:43:A2:64" in add_res.stdout
+    assert "AA:BB:CC:DD:EE:01" in add_res.stdout
 
     # validate (--json and text)
     val_json = runner.invoke(cli.app, ["contract", "validate", str(contract_path), "--json"])
@@ -747,7 +747,7 @@ def test_bridge_run_cli_validation_and_invocation(
             "--contract",
             str(valid_path),
             "--mqtt-host",
-            "10.0.0.170",
+            "192.0.2.10",
             "--mqtt-port",
             "1884",
             "--mqtt-username",
@@ -760,7 +760,7 @@ def test_bridge_run_cli_validation_and_invocation(
     assert captured["ran"] is True
     assert captured["read_only"] is True
     assert captured["api_server"] is None
-    assert captured["mqtt_config"].host == "10.0.0.170"
+    assert captured["mqtt_config"].host == "192.0.2.10"
     assert captured["mqtt_config"].port == 1884
     assert captured["mqtt_config"].username == "shelly_bridge"
 
@@ -793,7 +793,7 @@ def test_bridge_remote_cli_commands(
             )
 
         def get_seen(self) -> list[dict[str, Any]]:
-            return [{"ble_mac": "08:B9:5F:E6:9B:82", "name": "SBHT-203C", "rssi_dbm": -72}]
+            return [{"ble_mac": "AA:BB:CC:DD:EE:02", "name": "SBHT-203C", "rssi_dbm": -72}]
 
         def get_contract(self) -> dict[str, Any]:
             return {
@@ -801,7 +801,7 @@ def test_bridge_remote_cli_commands(
                 "mqtt": {"topic_prefix": "home/sensors", "retain": False},
                 "bridge": {"deduplicate_packet_id": True, "publish_unregistered_seen": False},
                 "devices": [
-                    {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "C0:2C:ED:43:A2:64"}
+                    {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "AA:BB:CC:DD:EE:01"}
                 ],
             }
 
@@ -820,13 +820,13 @@ def test_bridge_remote_cli_commands(
     monkeypatch.setattr(cli, "BridgeClient", FakeClient)
     monkeypatch.setattr(cli, "_stdout_is_tty", lambda: False)
 
-    st = runner.invoke(cli.app, ["bridge", "status", "--url", "http://10.0.0.170:8421", "--token", "tok"])
+    st = runner.invoke(cli.app, ["bridge", "status", "--url", "http://192.0.2.10:8421", "--token", "tok"])
     assert st.exit_code == 0
     assert json.loads(st.stdout)["status"] == "ok"
 
-    seen = runner.invoke(cli.app, ["bridge", "seen", "--url", "http://10.0.0.170:8421"])
+    seen = runner.invoke(cli.app, ["bridge", "seen", "--url", "http://192.0.2.10:8421"])
     assert seen.exit_code == 0
-    assert json.loads(seen.stdout)["devices"][0]["ble_mac"] == "08:B9:5F:E6:9B:82"
+    assert json.loads(seen.stdout)["devices"][0]["ble_mac"] == "AA:BB:CC:DD:EE:02"
 
     add = runner.invoke(
         cli.app,
@@ -838,13 +838,13 @@ def test_bridge_remote_cli_commands(
             "--model",
             "SBHT-203C",
             "--mac",
-            "08:b9:5f:e6:9b:82",
+            "aa:bb:cc:dd:ee:02",
             "--tag",
             "role=freezer",
         ],
     )
     assert add.exit_code == 0
-    assert any(c[0] == "add_device" and c[1]["ble_mac"] == "08:B9:5F:E6:9B:82" for c in calls)
+    assert any(c[0] == "add_device" and c[1]["ble_mac"] == "AA:BB:CC:DD:EE:02" for c in calls)
 
     rm = runner.invoke(cli.app, ["bridge", "remove", "chest-freezer"])
     assert rm.exit_code == 0

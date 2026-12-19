@@ -116,11 +116,11 @@ def test_build_telemetry_payload_omits_null_numerics_and_formats_rfc3339() -> No
     entry = DeviceEntry(
         alias="chest-freezer",
         model="SBHT-203C",
-        ble_mac="08:B9:5F:E6:9B:82",
+        ble_mac="AA:BB:CC:DD:EE:02",
         tags={"location": "basement", "role": "freezer"},
     )
     reading = BTHomeReading(
-        uuid="23EE3029-61B2-F2F0-AF9D-F03C9D473851",
+        uuid="11111111-2222-3333-4444-555555555502",
         name="SBHT-203C",
         rssi=-72,
         timestamp=100.0,
@@ -130,7 +130,7 @@ def test_build_telemetry_payload_omits_null_numerics_and_formats_rfc3339() -> No
         illuminance=None,  # Non-display SBHT-203C has no lux sensor
         battery=100,
         packet_id=23,
-        ble_mac="08:B9:5F:E6:9B:82",
+        ble_mac="AA:BB:CC:DD:EE:02",
     )
 
     payload = build_telemetry_payload(entry, reading)
@@ -138,7 +138,7 @@ def test_build_telemetry_payload_omits_null_numerics_and_formats_rfc3339() -> No
         "schema_version": 1,
         "alias": "chest-freezer",
         "model": "SBHT-203C",
-        "ble_mac": "08:B9:5F:E6:9B:82",
+        "ble_mac": "AA:BB:CC:DD:EE:02",
         "tags": {"location": "basement", "role": "freezer"},
         "temperature_c": -18.4,
         "humidity_pct": 35.0,
@@ -156,7 +156,7 @@ def test_build_telemetry_payload_omits_null_numerics_and_formats_rfc3339() -> No
 
 def test_packet_deduplicator_handles_bursts_wraparound_and_ttl_expiry() -> None:
     dedup = PacketDeduplicator(ttl_seconds=120.0)
-    mac = "08:B9:5F:E6:9B:82"
+    mac = "AA:BB:CC:DD:EE:02"
 
     # Initial packet passes; repeated burst with same packet_id within 120s is suppressed
     assert dedup.is_duplicate(mac, 255, now=10.0) is False
@@ -218,7 +218,7 @@ def test_paho_publisher_sets_lwt_before_connect_and_republishes_online_on_reconn
         return c
 
     pub = PahoMqttPublisher(
-        MqttConnectionConfig(host="10.0.0.170", port=1883, username="shelly_bridge", password="secret"),
+        MqttConnectionConfig(host="192.0.2.10", port=1883, username="shelly_bridge", password="secret"),
         status_topic="home/sensors/bridge/status",
         client_factory=make_client,
     )
@@ -276,13 +276,13 @@ def test_bridge_runtime_publishing_dedupe_split_scan_rsp_and_unregistered_isolat
             DeviceEntry(
                 alias="desk-ht",
                 model="SBHT-103C",
-                ble_mac="C0:2C:ED:43:A2:64",
+                ble_mac="AA:BB:CC:DD:EE:01",
                 tags={"location": "desk", "role": "ambient"},
             ),
             DeviceEntry(
                 alias="chest-freezer",
                 model="SBHT-203C",
-                ble_mac="08:B9:5F:E6:9B:82",
+                ble_mac="AA:BB:CC:DD:EE:02",
                 tags={"location": "basement", "role": "freezer"},
             ),
         ),
@@ -299,7 +299,7 @@ def test_bridge_runtime_publishing_dedupe_split_scan_rsp_and_unregistered_isolat
         "SBHT-203C",
         rssi=-72,
         service_data={BTHOME_SERVICE_UUID: _bthome_payload(packet_id=23, temp_centi=-1840, humidity_centi=3500)},
-        manufacturer_data=_shelly_mfg("08:B9:5F:E6:9B:82"),
+        manufacturer_data=_shelly_mfg("AA:BB:CC:DD:EE:02"),
     )
     assert runtime.handle_advertisement(dev1, adv1, now_mono=10.0, now_utc=now_utc) is True
     assert len(mqtt.published) == 1
@@ -322,7 +322,7 @@ def test_bridge_runtime_publishing_dedupe_split_scan_rsp_and_unregistered_isolat
         "DESK-UUID",
         "SBHT-103C",
         service_data={BTHOME_SERVICE_UUID: bytes.fromhex("4000ec")},
-        manufacturer_data=_shelly_mfg("C0:2C:ED:43:A2:64", ble_mode=True),
+        manufacturer_data=_shelly_mfg("AA:BB:CC:DD:EE:01", ble_mode=True),
     )
     assert runtime.handle_advertisement(dev_ble, adv_ble, now_mono=11.0, now_utc=now_utc) is False
 
@@ -356,7 +356,7 @@ def test_bridge_runtime_publishing_dedupe_split_scan_rsp_and_unregistered_isolat
         "ENC-UUID",
         "SBHT-203C",
         service_data={BTHOME_SERVICE_UUID: bytes([0x41, 0x00, 0x01, 0x02, 0x03])},
-        manufacturer_data=_shelly_mfg("08:B9:5F:E6:9B:82"),
+        manufacturer_data=_shelly_mfg("AA:BB:CC:DD:EE:02"),
     )
     count_before = len(mqtt.published)
     assert runtime.handle_advertisement(dev_enc, adv_enc, now_mono=14.0, now_utc=now_utc) is False
@@ -390,7 +390,7 @@ def test_bridge_reload_from_disk_hot_reloads_and_survives_invalid_yaml(tmp_path:
         "FREEZER-UUID",
         "SBHT-203C",
         service_data={BTHOME_SERVICE_UUID: _bthome_payload(packet_id=5, temp_centi=-1900)},
-        manufacturer_data=_shelly_mfg("08:B9:5F:E6:9B:82"),
+        manufacturer_data=_shelly_mfg("AA:BB:CC:DD:EE:02"),
     )
     runtime.handle_advertisement(dev, adv, now_mono=1.0)
     assert mqtt.published == []
@@ -406,7 +406,7 @@ def test_bridge_reload_from_disk_hot_reloads_and_survives_invalid_yaml(tmp_path:
         mqtt=MqttContractConfig(topic_prefix="home/env", retain=False),
         bridge=BridgeBehaviorConfig(publish_unregistered_seen=False),
         devices=(
-            DeviceEntry(alias="chest-freezer", model="SBHT-203C", ble_mac="08:B9:5F:E6:9B:82"),
+            DeviceEntry(alias="chest-freezer", model="SBHT-203C", ble_mac="AA:BB:CC:DD:EE:02"),
         ),
     )
     save_contract(updated, contract_path)
@@ -422,7 +422,7 @@ async def test_bridge_runtime_async_run_lifecycle(tmp_path: Path) -> None:
         BridgeContract(
             mqtt=MqttContractConfig(topic_prefix="home/sensors", retain=False),
             devices=(
-                DeviceEntry(alias="desk-ht", model="SBHT-103C", ble_mac="C0:2C:ED:43:A2:64"),
+                DeviceEntry(alias="desk-ht", model="SBHT-103C", ble_mac="AA:BB:CC:DD:EE:01"),
             ),
         ),
         contract_path,
@@ -441,7 +441,7 @@ async def test_bridge_runtime_async_run_lifecycle(tmp_path: Path) -> None:
                 "DESK-UUID",
                 "SBHT-103C",
                 service_data={BTHOME_SERVICE_UUID: _bthome_payload(packet_id=7, temp_centi=2150)},
-                manufacturer_data=_shelly_mfg("C0:2C:ED:43:A2:64"),
+                manufacturer_data=_shelly_mfg("AA:BB:CC:DD:EE:01"),
             )
             self._cb(dev, adv)
             return self

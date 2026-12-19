@@ -96,18 +96,18 @@ def test_parse_bthome_v2_stops_cleanly_on_unknown_object_id_and_truncation() -> 
 
 
 def test_parse_shelly_manufacturer_data_real_sbht_103c_captures() -> None:
-    # Verified live captures from SBHT-103C (C0:2C:ED:43:A2:64)
-    normal = parse_shelly_manufacturer_data(bytes.fromhex("0101000b0c000a64a243ed2cc0"))
+    # Verified live captures from SBHT-103C (AA:BB:CC:DD:EE:01)
+    normal = parse_shelly_manufacturer_data(bytes.fromhex("0101000b0c000a01eeddccbbaa"))
     assert normal.flags == 0x0001
     assert normal.ble_pairing_mode is False
     assert normal.model_id == 0x000C
-    assert normal.ble_mac == "C0:2C:ED:43:A2:64"
+    assert normal.ble_mac == "AA:BB:CC:DD:EE:01"
 
-    ble_mode = parse_shelly_manufacturer_data(bytes.fromhex("0111000b0c000a64a243ed2cc0"))
+    ble_mode = parse_shelly_manufacturer_data(bytes.fromhex("0111000b0c000a01eeddccbbaa"))
     assert ble_mode.flags == 0x0011
     assert ble_mode.ble_pairing_mode is True
     assert ble_mode.model_id == 0x000C
-    assert ble_mode.ble_mac == "C0:2C:ED:43:A2:64"
+    assert ble_mode.ble_mac == "AA:BB:CC:DD:EE:01"
 
     # Missing 0x0a block degrades gracefully to ble_mac=None
     no_mac = parse_shelly_manufacturer_data(bytes.fromhex("0101000b0c00"))
@@ -121,6 +121,6 @@ def test_parse_shelly_manufacturer_data_real_sbht_103c_captures() -> None:
 
 
 def test_extract_mac_from_address() -> None:
-    assert extract_mac_from_address("c0:2c:ed:43:a2:64") == "C0:2C:ED:43:A2:64"
-    assert extract_mac_from_address("040FE5FB-C35F-4F1D-E6D3-773F3D078438") is None
+    assert extract_mac_from_address("aa:bb:cc:dd:ee:01") == "AA:BB:CC:DD:EE:01"
+    assert extract_mac_from_address("11111111-2222-3333-4444-555555555501") is None
     assert extract_mac_from_address(None) is None

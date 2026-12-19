@@ -95,3 +95,12 @@ Every CLI command and TUI session (`uv run shelly-ctl ...`) writes rotating, imm
 - Keep BLE I/O mockable via dependency injection (`client_factory` in `gatt.py`, `scanner_factory` in `scanner.py`) rather than relying on global monkeypatching where avoidable.
 - Any new GATT characteristic or device profile added to `src/shelly_ctl/data/` must include round-trip encode/decode tests (including negative values for signed types) and read-only guard tests if applicable.
 - Any new CLI command or flag must include `typer.testing.CliRunner` tests covering both happy paths and validation/error exit codes.
+
+## Public Open-Source Repository Guidelines
+
+This repository is published publicly on GitHub at `https://github.com/thatKennedy/shelly-ctl`. Every agent session and contributor must uphold public open-source best practices:
+
+- **No Personal Data or Secrets**: Never commit API keys, MQTT passwords, bearer tokens, personal email addresses, local user paths (`/Users/<name>`), private LAN IPs, real personal device BLE MACs/UUIDs, or references to private sibling infrastructure repos. Use RFC 5737 documentation IPs (`192.0.2.10` or `bridge.local`), synthetic MACs (`AA:BB:CC:DD:EE:01`), and generic placeholders (`<user>`) in all docs, examples, and tests.
+- **Keep Runtime State Out of Git**: Never commit live `contract.yaml` deployment configs, `.logs/`, or build artifacts (`dist/`). Bundled files under `src/shelly_ctl/data/` must remain strictly generic, read-only schemas and hardware registries.
+- **Preserve Zero-Compiler Binary Compatibility**: Before adding or upgrading any runtime or `[bridge]` dependency, verify Intel `x86_64` macOS Python 3.12 `--only-binary :all:` wheel resolution (`uv pip compile pyproject.toml --extra bridge --python-platform x86_64-apple-darwin --python-version 3.12 --only-binary :all:`).
+- **Maintain Release Hygiene**: Follow Semantic Versioning, update `CHANGELOG.md` and `docs/` for user-facing changes, and ensure CI (`.github/workflows/ci.yml`) stays green across Python 3.11–3.13 on Linux and macOS.

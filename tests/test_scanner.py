@@ -411,8 +411,8 @@ def test_decode_extracts_corebluetooth_connectable_flag() -> None:
 
 
 async def test_decode_detects_shelly_ble_pairing_mode_and_preserves_telemetry() -> None:
-    normal_mfg = {0x0BA9: bytes.fromhex("0101000b0c000a64a243ed2cc0")}
-    ble_mfg = {0x0BA9: bytes.fromhex("0111000b0c000a64a243ed2cc0")}
+    normal_mfg = {0x0BA9: bytes.fromhex("0101000b0c000a01eeddccbbaa")}
+    ble_mfg = {0x0BA9: bytes.fromhex("0111000b0c000a01eeddccbbaa")}
 
     dev = BLEDevice("BLE-UUID", "SBHT-103C", None)
     adv_normal = AdvertisementData(
@@ -437,12 +437,12 @@ async def test_decode_detects_shelly_ble_pairing_mode_and_preserves_telemetry() 
     r_normal = decode_bthome_advertisement(dev, adv_normal, timestamp=1.0)
     assert r_normal is not None
     assert r_normal.ble_pairing_mode is False
-    assert r_normal.ble_mac == "C0:2C:ED:43:A2:64"
+    assert r_normal.ble_mac == "AA:BB:CC:DD:EE:01"
 
     r_ble = decode_bthome_advertisement(dev, adv_ble_beacon, timestamp=2.0)
     assert r_ble is not None
     assert r_ble.ble_pairing_mode is True
-    assert r_ble.ble_mac == "C0:2C:ED:43:A2:64"
+    assert r_ble.ble_mac == "AA:BB:CC:DD:EE:01"
     assert r_ble.packet_id == 0xEC
     assert r_ble.temperature is None
 
@@ -453,7 +453,7 @@ async def test_decode_detects_shelly_ble_pairing_mode_and_preserves_telemetry() 
     devices = await scan_devices(timeout=0.01, scanner_factory=factory)
     assert len(devices) == 1
     assert devices[0].ble_pairing_mode is True
-    assert devices[0].ble_mac == "C0:2C:ED:43:A2:64"
+    assert devices[0].ble_mac == "AA:BB:CC:DD:EE:01"
     assert devices[0].temperature == pytest.approx(22.50)
     assert devices[0].humidity == pytest.approx(34.0)
     assert devices[0].battery == 100
@@ -462,14 +462,14 @@ async def test_decode_detects_shelly_ble_pairing_mode_and_preserves_telemetry() 
 
 def test_decode_falls_back_to_bluez_mac_address_when_0x0ba9_absent() -> None:
     dev, adv = _make_ble_pair(
-        "c0:2c:ed:43:a2:64",
+        "aa:bb:cc:dd:ee:01",
         "BLU H&T",
         -68,
         {BTHOME_SERVICE_UUID: _make_bthome_v2_payload(packet_id=5, temp_centi=-1820)},
     )
     reading = decode_bthome_advertisement(dev, adv, timestamp=1.0)
     assert reading is not None
-    assert reading.ble_mac == "C0:2C:ED:43:A2:64"
+    assert reading.ble_mac == "AA:BB:CC:DD:EE:01"
     assert reading.temperature == pytest.approx(-18.20)
 
 
@@ -486,7 +486,7 @@ async def test_scan_backfills_ble_mac_from_separate_0x0ba9_callback() -> None:
     )
     adv_mfg_only = AdvertisementData(
         local_name="BLU H&T Display ZB",
-        manufacturer_data={0x0BA9: bytes.fromhex("0101000b0c000a64a243ed2cc0")},
+        manufacturer_data={0x0BA9: bytes.fromhex("0101000b0c000a01eeddccbbaa")},
         service_data={},
         service_uuids=[],
         tx_power=None,
@@ -499,6 +499,6 @@ async def test_scan_backfills_ble_mac_from_separate_0x0ba9_callback() -> None:
 
     devices = await scan_devices(timeout=0.01, scanner_factory=factory)
     assert len(devices) == 1
-    assert devices[0].ble_mac == "C0:2C:ED:43:A2:64"
+    assert devices[0].ble_mac == "AA:BB:CC:DD:EE:01"
     assert devices[0].ble_pairing_mode is False
     assert devices[0].temperature == pytest.approx(21.10)

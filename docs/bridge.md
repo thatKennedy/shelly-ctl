@@ -9,10 +9,10 @@ All base and `[bridge]` dependencies (`paho-mqtt`, `starlette`, `uvicorn`) are p
 ```bash
 # Install pinned server release with bridge extras (recommended for Intel x86_64 macOS)
 uv tool install --python 3.12 --only-binary :all: \
-  "shelly-ctl[bridge] @ git+https://github.com/<your-user>/shelly-ctl@v0.2.0"
+  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
 
 # Base workstation install (no [bridge] extra needed for remote `bridge status/seen/add/...`!)
-uv tool install "shelly-ctl @ git+https://github.com/<your-user>/shelly-ctl@v0.2.0"
+uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
 ```
 
 ---
@@ -37,13 +37,13 @@ bridge:
 devices:
   - alias: desk-ht
     model: SBHT-103C
-    ble_mac: "C0:2C:ED:43:A2:64"
+    ble_mac: "AA:BB:CC:DD:EE:01"
     tags:
       location: desk
       role: ambient
   - alias: chest-freezer
     model: SBHT-203C
-    ble_mac: "08:B9:5F:E6:9B:82"
+    ble_mac: "AA:BB:CC:DD:EE:02"
     tags:
       location: basement
       role: freezer
@@ -56,7 +56,7 @@ devices:
     "schema_version": 1,
     "alias": "chest-freezer",
     "model": "SBHT-203C",
-    "ble_mac": "08:B9:5F:E6:9B:82",
+    "ble_mac": "AA:BB:CC:DD:EE:02",
     "tags": {"location": "basement", "role": "freezer"},
     "temperature_c": -18.4,
     "humidity_pct": 35.0,
@@ -87,18 +87,18 @@ devices:
 ### Security Defaults (Fail-Closed)
 - Default bind is loopback only (`--api-bind 127.0.0.1:8421`).
 - Binding to any non-loopback address (e.g., `0.0.0.0:8421`) **refuses to start** unless `--api-token` / `SHELLY_BRIDGE_TOKEN` is set.
-- Pass `--read-only` for GitOps servers (e.g., `home-server-ops`) so `/v1/health`, `/v1/seen`, and `/v1/contract` stay accessible while all remote mutations return `403 Forbidden` (deploy `contract.yaml` from Git and send `SIGHUP` to hot-reload!).
+- Pass `--read-only` for GitOps-managed servers so `/v1/health`, `/v1/seen`, and `/v1/contract` stay accessible while all remote mutations return `403 Forbidden` (deploy `contract.yaml` from Git and send `SIGHUP` to hot-reload!).
 - Pass `--no-api` to disable the HTTP server entirely.
 
 ### Remote Workstation CLI
 ```bash
-export SHELLY_BRIDGE_URL="http://10.0.0.170:8421"
+export SHELLY_BRIDGE_URL="http://bridge.local:8421"
 export SHELLY_BRIDGE_TOKEN="your-secret-token"
 
 shelly-ctl bridge status          # Exits 0 on 200 ok, 1 on 503 degraded or unreachable
 shelly-ctl bridge seen            # See sensors in range of the server (great for freezer RSSI checks!)
 shelly-ctl bridge export          # Print active server contract.yaml
-shelly-ctl bridge add --alias desk-ht --model SBHT-103C --mac C0:2C:ED:43:A2:64 --tag location=desk
+shelly-ctl bridge add --alias desk-ht --model SBHT-103C --mac AA:BB:CC:DD:EE:01 --tag location=desk
 shelly-ctl bridge remove desk-ht
 shelly-ctl bridge apply ./contract.yaml
 ```
@@ -106,7 +106,7 @@ shelly-ctl bridge apply ./contract.yaml
 ### Example Gatus `/v1/health` Check
 ```yaml
 - name: Shelly BLE-MQTT Bridge
-  url: "http://10.0.0.170:8421/v1/health"
+  url: "http://bridge.local:8421/v1/health"
   headers:
     Authorization: "Bearer ${SHELLY_BRIDGE_TOKEN}"
   interval: 60s
@@ -131,11 +131,11 @@ Run the bridge as a logged-in GUI **User `LaunchAgent`** (`~/Library/LaunchAgent
   <string>com.shelly-ctl.bridge</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/james/.local/bin/shelly-ctl</string>
+    <string>/Users/<user>/.local/bin/shelly-ctl</string>
     <string>bridge</string>
     <string>run</string>
     <string>--contract</string>
-    <string>/Users/james/home-server-ops/configs/home_sensors/contract.yaml</string>
+    <string>/Users/<user>/.config/shelly-ctl/contract.yaml</string>
     <string>--api-bind</string>
     <string>0.0.0.0:8421</string>
     <string>--read-only</string>
@@ -153,16 +153,16 @@ Run the bridge as a logged-in GUI **User `LaunchAgent`** (`~/Library/LaunchAgent
     <key>SHELLY_BRIDGE_TOKEN</key>
     <string>REPLACE_ME</string>
     <key>SHELLY_CTL_LOG_FILE</key>
-    <string>/Users/james/Library/Logs/shelly-bridge.jsonl</string>
+    <string>/Users/<user>/Library/Logs/shelly-bridge.jsonl</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>/Users/james/Library/Logs/shelly-bridge.stdout.log</string>
+  <string>/Users/<user>/Library/Logs/shelly-bridge.stdout.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/james/Library/Logs/shelly-bridge.stderr.log</string>
+  <string>/Users/<user>/Library/Logs/shelly-bridge.stderr.log</string>
 </dict>
 </plist>
 ```

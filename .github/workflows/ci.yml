@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Sync dependencies (with bridge extras)
+        run: uv sync --extra bridge --frozen
+      - name: Run unit & ASGI integration tests
+        run: uv run pytest -v
+
+  packaging:
+    name: Packaging & Intel x86_64 Wheel Gate
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Verify wheel resources and single shelly-ctl entrypoint
+        run: |
+          python3 - <<'EOF'
+          import glob, zipfile
+
+          wheels = sorted(glob.glob("dist/*.whl"))
+          assert wheels, "No wheel found in dist/"
+          with zipfile.ZipFile(wheels[-1]) as zf:
+              names = set(zf.namelist())
+              assert "shelly_ctl/data/sbht_103c.yaml" in names, "Missing sbht_103c.yaml"
+              assert "shelly_ctl/data/contract_schema_v1.json" in names, "Missing contract_schema_v1.json"
+              ep_files = [n for n in names if n.endswith("entry_points.txt")]
+              assert ep_files, "Missing entry_points.txt"
+              ep_text = zf.read(ep_files[0]).decode("utf-8")
+              assert "shelly-ctl = shelly_ctl.cli:app" in ep_text
+              assert "\ntui =" not in ep_text, "Generic global 'tui' script should not be packaged"
+              license_files = [n for n in names if n.endswith("LICENSE")]
+              assert license_files, "Missing LICENSE in wheel metadata"
+          print("Wheel verification passed:", wheels[-1])
+          EOF
+      - name: Verify zero-compiler Intel x86_64 macOS binary wheel resolution
+        run: |
+          uv pip compile pyproject.toml --extra bridge \
+            --python-platform x86_64-apple-darwin \
+            --python-version 3.12 \
+            --only-binary :all:

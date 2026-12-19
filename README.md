@@ -1,8 +1,17 @@
 # shelly-ctl
 
-A macOS/Linux Python CLI & Textual TUI for discovering, monitoring, commissioning, and bridging **Shelly BLU** Bluetooth Low Energy devices—supporting the **Shelly BLU H&T Display ZB** (`SBHT-103C`, full GATT + passive BTHome v2) and **Shelly BLU H&T ZB** (no display, IP54, passive BTHome v2).
+[![CI](https://github.com/thatKennedy/shelly-ctl/actions/workflows/ci.yml/badge.svg)](https://github.com/thatKennedy/shelly-ctl/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-See [`docs/devices.md`](docs/devices.md) for the full supported device matrix, physical button reference, and step-by-step commissioning checklists for both devices.
+A macOS/Linux Python CLI, Textual TUI, and passive BLE-to-MQTT bridge for discovering, monitoring, commissioning, and bridging **Shelly BLU** Bluetooth Low Energy devices—supporting the **Shelly BLU H&T Display ZB** (`SBHT-103C`, full GATT + passive BTHome v2) and **Shelly BLU H&T ZB** (`SBHT-203C`, no display, IP54, passive BTHome v2).
+
+## Documentation
+
+- [`docs/devices.md`](docs/devices.md) — Supported device matrix, physical button reference, and commissioning checklists
+- [`docs/bridge.md`](docs/bridge.md) — Headless MQTT bridge, `/v1/*` HTTP API reference, Gatus health probe, and macOS `LaunchAgent` example
+- [`CHANGELOG.md`](CHANGELOG.md) — Release history
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Development setup and contributor guidelines
 
 ## Features
 
@@ -21,15 +30,27 @@ See [`docs/devices.md`](docs/devices.md) for the full supported device matrix, p
 - **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/)
 - **Bluetooth Permission**: Grant Bluetooth access to your terminal app under **System Settings → Privacy & Security → Bluetooth**.
 
-## Setup
+## Installation
+
+### End Users (`uv tool install`)
+
+Install the single global `shelly-ctl` command directly from a tagged release:
 
 ```bash
-uv sync
+# Workstation CLI + TUI (includes zero-dependency remote bridge client)
+uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
+
+# Bridge server (adds pure-Python paho-mqtt, starlette, uvicorn; zero compilers required)
+uv tool install --python 3.12 --only-binary :all: \
+  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.0"
 ```
 
-Verify the installation:
+### Contributors (Local Development)
 
 ```bash
+git clone https://github.com/thatKennedy/shelly-ctl.git
+cd shelly-ctl
+uv sync --extra bridge
 uv run shelly-ctl --help
 ```
 
@@ -148,7 +169,7 @@ uv run shelly-ctl contract init contract.yaml --topic-prefix home/sensors
 
 # Add devices keyed by hardware BLE MAC (from `shelly-ctl scan`)
 uv run shelly-ctl contract add-device contract.yaml \
-  --alias desk-ht --model SBHT-103C --mac C0:2C:ED:43:A2:64 \
+  --alias desk-ht --model SBHT-103C --mac AA:BB:CC:DD:EE:01 \
   --tag location=desk --tag role=ambient
 
 # Validate a contract file (or emit JSON for CI / scripts)
@@ -169,8 +190,8 @@ SHELLY_MQTT_HOST=127.0.0.1 SHELLY_BRIDGE_TOKEN=secret \
   uv run shelly-ctl bridge run --contract contract.yaml --api-bind 0.0.0.0:8421 --read-only
 
 # Manage or inspect a remote bridge from your laptop (uses stdlib HTTP—no [bridge] extra needed!)
-uv run shelly-ctl bridge status --url http://10.0.0.170:8421 --token secret
-uv run shelly-ctl bridge seen --url http://10.0.0.170:8421 --token secret
+uv run shelly-ctl bridge status --url http://bridge.local:8421 --token secret
+uv run shelly-ctl bridge seen --url http://bridge.local:8421 --token secret
 ```
 
 See [`docs/bridge.md`](docs/bridge.md) for the full `/v1/*` HTTP API specification, Gatus `/v1/health` probe config, and sample macOS `LaunchAgent` plist.
@@ -234,4 +255,8 @@ Run the unit test suite (fully mocked—no live Bluetooth hardware required):
 uv run pytest
 ```
 
-See [`AGENTS.md`](AGENTS.md) for architecture details, byte-packing conventions, and macOS CoreBluetooth caveats, and [`BACKLOG.md`](BACKLOG.md) for planned post-MVP features.
+See [`AGENTS.md`](AGENTS.md) for architecture details, byte-packing conventions, and macOS CoreBluetooth caveats, [`CONTRIBUTING.md`](CONTRIBUTING.md) for contributor guidelines, and [`BACKLOG.md`](BACKLOG.md) for planned features.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

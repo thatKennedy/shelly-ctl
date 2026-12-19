@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/shelly-ctl/shelly-ctl/schemas/contract_v1.json",
+  "$id": "https://github.com/thatKennedy/shelly-ctl/schemas/contract_v1.json",
   "title": "shelly-ctl Bridge Contract v1",
   "description": "Versioned declarative contract shared between shelly-ctl bridge run and downstream telemetry pipelines.",
   "type": "object",

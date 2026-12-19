@@ -122,7 +122,7 @@ def test_parse_bind_and_fail_closed_security() -> None:
     assert is_loopback_host("localhost") is True
     assert is_loopback_host("::1") is True
     assert is_loopback_host("0.0.0.0") is False
-    assert is_loopback_host("10.0.0.170") is False
+    assert is_loopback_host("192.0.2.10") is False
 
     # Loopback allowed without token; non-loopback fails closed without token
     validate_api_config(ApiServerConfig(host="127.0.0.1", port=8421, token=None))
@@ -150,7 +150,7 @@ async def test_api_auth_health_200_503_and_read_only_mode(tmp_path: Path) -> Non
         BridgeContract(
             mqtt=MqttContractConfig(topic_prefix="home/sensors", retain=False),
             devices=(
-                DeviceEntry(alias="desk-ht", model="SBHT-103C", ble_mac="C0:2C:ED:43:A2:64"),
+                DeviceEntry(alias="desk-ht", model="SBHT-103C", ble_mac="AA:BB:CC:DD:EE:01"),
             ),
         ),
         contract_path,
@@ -205,7 +205,7 @@ async def test_api_auth_health_200_503_and_read_only_mode(tmp_path: Path) -> Non
 
     # All mutating endpoints return 403 Forbidden in --read-only mode
     for method, path, body in [
-        ("POST", "/v1/devices", b'{"alias":"x","model":"SBHT-203C","ble_mac":"08:B9:5F:E6:9B:82"}'),
+        ("POST", "/v1/devices", b'{"alias":"x","model":"SBHT-203C","ble_mac":"AA:BB:CC:DD:EE:02"}'),
         ("DELETE", "/v1/devices/desk-ht", b""),
         ("PUT", "/v1/contract", b'{"schema_version":1}'),
     ]:
@@ -228,13 +228,13 @@ async def test_api_device_and_contract_mutations_persist_atomically(tmp_path: Pa
         {
             "alias": "chest-freezer",
             "model": "SBHT-203C",
-            "ble_mac": "08:b9:5f:e6:9b:82",
+            "ble_mac": "aa:bb:cc:dd:ee:02",
             "tags": {"location": "basement", "role": "freezer"},
         }
     ).encode("utf-8")
     code, _, raw = await _asgi_request(app, "POST", "/v1/devices", body=body)
     assert code == 201
-    assert json.loads(raw)["device"]["ble_mac"] == "08:B9:5F:E6:9B:82"
+    assert json.loads(raw)["device"]["ble_mac"] == "AA:BB:CC:DD:EE:02"
     assert len(load_contract(contract_path).devices) == 1
 
     # Duplicate POST without replace -> 409 Conflict
@@ -246,7 +246,7 @@ async def test_api_device_and_contract_mutations_persist_atomically(tmp_path: Pa
         {
             "alias": "chest-freezer",
             "model": "SBHT-203C",
-            "ble_mac": "08:B9:5F:E6:9B:82",
+            "ble_mac": "AA:BB:CC:DD:EE:02",
             "tags": {"location": "garage", "role": "freezer"},
             "replace": True,
         }
@@ -275,7 +275,7 @@ async def test_api_device_and_contract_mutations_persist_atomically(tmp_path: Pa
             "schema_version": 1,
             "mqtt": {"topic_prefix": "home/env", "retain": False},
             "devices": [
-                {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "C0:2C:ED:43:A2:64"}
+                {"alias": "desk-ht", "model": "SBHT-103C", "ble_mac": "AA:BB:CC:DD:EE:01"}
             ],
         }
     ).encode("utf-8")
@@ -322,7 +322,7 @@ def test_bridge_client_requests_and_error_handling(monkeypatch: pytest.MonkeyPat
                 fp=io.BytesIO(b'{"status":"degraded","mqtt_connected":false,"ble_scanning":true}'),
             )
         if req.full_url.endswith("/v1/seen"):
-            return FakeResp(200, {"ok": True, "devices": [{"ble_mac": "08:B9:5F:E6:9B:82"}]})
+            return FakeResp(200, {"ok": True, "devices": [{"ble_mac": "AA:BB:CC:DD:EE:02"}]})
         if req.full_url.endswith("/v1/devices") and req.get_method() == "POST":
             raise HTTPError(
                 req.full_url,
@@ -335,17 +335,17 @@ def test_bridge_client_requests_and_error_handling(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(client_mod, "urlopen", fake_urlopen)
 
-    client = BridgeClient("http://10.0.0.170:8421/", token="my-tok")
+    client = BridgeClient("http://192.0.2.10:8421/", token="my-tok")
     code, health = client.get_health()
     assert code == 503
     assert health["status"] == "degraded"
     assert seen_requests[0][2] == "Bearer my-tok"
 
     devices = client.get_seen()
-    assert devices == [{"ble_mac": "08:B9:5F:E6:9B:82"}]
+    assert devices == [{"ble_mac": "AA:BB:CC:DD:EE:02"}]
 
     with pytest.raises(BridgeClientError, match="read-only mode") as exc_info:
-        client.add_device(alias="x", model="SBHT-203C", ble_mac="08:B9:5F:E6:9B:82")
+        client.add_device(alias="x", model="SBHT-203C", ble_mac="AA:BB:CC:DD:EE:02")
     assert exc_info.value.status_code == 403
 
     with pytest.raises(BridgeClientError, match="Could not reach bridge"):
