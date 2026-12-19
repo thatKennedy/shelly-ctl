@@ -21,7 +21,7 @@ jobs:
       - name: Sync dependencies & run tests
         run: |
           uv sync --extra bridge --frozen
-          uv run pytest -v
+          uv run --extra bridge --frozen pytest -v
       - name: Verify Intel x86_64 macOS binary wheel resolution
         run: |
           uv pip compile pyproject.toml --extra bridge \

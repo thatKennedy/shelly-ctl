@@ -498,7 +498,8 @@ def scan(
         )
         return
 
-    out_console = Console(width=term_width)
+    term_lines = shutil.get_terminal_size((term_width, 25)).lines
+    out_console = Console(width=term_width, height=term_lines)
     if effective_format is ScanFormat.TABLE:
         out_console.print(render_scan_table(devices))
     else:

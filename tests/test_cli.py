@@ -131,8 +131,14 @@ def test_scan_command_tty_responsive_cards_and_table(monkeypatch: pytest.MonkeyP
     assert "…" not in narrow.stdout
 
     # Wide TTY (140 cols) -> table layout, UUID completely untruncated
+    # Also verify under FORCE_COLOR=1 + TERM=dumb (GitHub Actions runner env) so Rich
+    # honors explicit Console width rather than falling back to (80, 25).
     monkeypatch.setattr(cli, "_terminal_width", lambda: 140)
-    wide = runner.invoke(cli.app, ["scan"])
+    wide = runner.invoke(
+        cli.app,
+        ["scan"],
+        env={"FORCE_COLOR": "1", "TERM": "dumb"},
+    )
     assert wide.exit_code == 0
     assert "11111111-2222-3333-4444-555555555555" in wide.stdout
     assert "CoreBluetooth UUID" in wide.stdout

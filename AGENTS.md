@@ -92,6 +92,8 @@ Every CLI command and TUI session (`uv run shelly-ctl ...`) writes rotating, imm
 ## Testing Expectations
 
 - `uv run pytest` must pass cleanly **without live Bluetooth hardware** or network access.
+- **CI-Parity Local Check**: Before committing or tagging a release, run `FORCE_COLOR=1 TERM=dumb uv run --extra bridge --frozen pytest -v` (matching headless GitHub Actions runners) so Rich dumb-terminal width/ANSI quirks and `[bridge]` optional-extra mismatches are caught locally before pushing.
+- **Rich `Console` Width Rule**: Whenever instantiating a Rich `Console` with an explicit `width`, always pass an explicit `height` too (`Console(width=..., height=...)`), because Rich returns `(80, 25)` on dumb terminals before honoring `width` alone.
 - Keep BLE I/O mockable via dependency injection (`client_factory` in `gatt.py`, `scanner_factory` in `scanner.py`) rather than relying on global monkeypatching where avoidable.
 - Any new GATT characteristic or device profile added to `src/shelly_ctl/data/` must include round-trip encode/decode tests (including negative values for signed types) and read-only guard tests if applicable.
 - Any new CLI command or flag must include `typer.testing.CliRunner` tests covering both happy paths and validation/error exit codes.
@@ -103,4 +105,12 @@ This repository is published publicly on GitHub at `https://github.com/thatKenne
 - **No Personal Data or Secrets**: Never commit API keys, MQTT passwords, bearer tokens, personal email addresses, local user paths (`/Users/<name>`), private LAN IPs, real personal device BLE MACs/UUIDs, or references to private sibling infrastructure repos. Use RFC 5737 documentation IPs (`192.0.2.10` or `bridge.local`), synthetic MACs (`AA:BB:CC:DD:EE:01`), and generic placeholders (`<user>`) in all docs, examples, and tests.
 - **Keep Runtime State Out of Git**: Never commit live `contract.yaml` deployment configs, `.logs/`, or build artifacts (`dist/`). Bundled files under `src/shelly_ctl/data/` must remain strictly generic, read-only schemas and hardware registries.
 - **Preserve Zero-Compiler Binary Compatibility**: Before adding or upgrading any runtime or `[bridge]` dependency, verify Intel `x86_64` macOS Python 3.12 `--only-binary :all:` wheel resolution (`uv pip compile pyproject.toml --extra bridge --python-platform x86_64-apple-darwin --python-version 3.12 --only-binary :all:`).
-- **Maintain Release Hygiene**: Follow Semantic Versioning, update `CHANGELOG.md` and `docs/` for user-facing changes, and ensure CI (`.github/workflows/ci.yml`) stays green across Python 3.11–3.13 on Linux and macOS.
+- **Maintain Release Hygiene**: Follow Semantic Versioning, update `CHANGELOG.md` and `docs/` for user-facing changes, and ensure CI (`.github/workflows/ci.yml`) stays green across Python 3.11–3.13 on Linux and macOS (passing `--extra bridge --frozen` to `uv run` after syncing optional extras).
+
+### Open-Source Git & Release Planning
+
+Every plan that includes Git operations must explicitly account for the public open-source nature of this repository:
+
+- **Pre-Commit Audit & Explain First**: Review `git status -s` and diffs before staging—checking for stray runtime files (`contract.yaml`, `.logs/`, `dist/`, `.env`), secrets, or personal data—because anything committed to a public repo persists in Git history even if removed later. Use clean Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`) with public-safe messages, and explain any unplanned fixes to the user before committing them.
+- **Immutable Public History & Tags**: Never `git push --force` to `main` and **never overwrite or move a tag that has already been pushed to GitHub** (`git tag -f` is only permitted on *unpushed* local tags after confirming via `git ls-remote --tags origin` that the tag does not exist remotely). Once a release tag (e.g., `v0.2.0`) is public, ship follow-up fixes as a new SemVer patch tag (`v0.2.1`) so pinned `uv tool install ...@vX.Y.Z` consumers remain reproducible.
+- **Explicit Push & Tag Verification**: Never push to a remote unless explicitly asked by the user. Plain `git push` or IDE "Publish" buttons do not push tags—plan release pushes explicitly with `git push origin main --follow-tags`, confirm `git ls-remote --tags origin` lists the tag, and verify GitHub Actions CI and Release workflows are green before updating downstream repos to pin the release.
