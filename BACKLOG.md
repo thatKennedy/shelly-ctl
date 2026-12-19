@@ -2,6 +2,8 @@
 
 Deferred post-MVP enhancements for `shelly-ctl`.
 
+- [ ] move data directory out of scr/ and into root
+- [ ] re-evaluate remaining backlog in context of the home-server-ops sibling repo
 - [x] **First-Cut CLI-First GUI (`shelly-ctl tui`)**: Textual TUI wrapping passive scan, GATT inspection (including coin-cell voltages), one-key time sync, schema-driven `SBHT-103C` settings toggles, and a live copyable equivalent CLI command bar.
 - [ ] **TUI Iteration 2 — Live Monitor & RSSI Sparkline Tab**: Dedicated Monitor view inside `shelly-ctl tui` wrapping `monitor_device()` with a live packet stream, Textual `Sparkline` RSSI graph, min/avg/max cadence metrics, and JSON/CSV export.
 - [ ] **TUI Iteration 3 — Editable Calibration Offsets & Reference Wizard**: Interactive inputs for `temp_offset` (`0.1 °C`) and `humidity_offset` (`1 %RH`) with a reference-hygrometer delta calculator (extends the Multi-Sensor Reference Calibration Wizard below).
