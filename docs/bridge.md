@@ -7,12 +7,12 @@
 All base and `[bridge]` dependencies (`paho-mqtt`, `starlette`, `uvicorn`) are pure-Python or ship binary macOS `x86_64` / `universal2` wheels—no Xcode CLT (`clang`) or Rust (`cargo`) required:
 
 ```bash
-# Install pinned server release with bridge extras (recommended for Intel x86_64 macOS)
-uv tool install --python 3.12 --only-binary :all: \
-  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
+# Install pinned server Release wheel with bridge extras (recommended for Intel x86_64 macOS; --no-build enforces zero source builds and needs no git/Xcode CLT)
+uv tool install --python 3.12 --no-build \
+  "shelly-ctl[bridge] @ https://github.com/thatKennedy/shelly-ctl/releases/download/v0.2.2/shelly_ctl-0.2.2-py3-none-any.whl"
 
 # Base workstation install (no [bridge] extra needed for remote `bridge status/seen/add/...`!)
-uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
+uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.2"
 ```
 
 ---

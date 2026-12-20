@@ -1,6 +1,6 @@
 [project]
 name = "shelly-ctl"
-version = "0.2.1"
+version = "0.2.2"
 description = "CLI & TUI for discovering, commissioning, and bridging Shelly BLU devices (BTHome v2 + GATT)"
 readme = "README.md"
 license = "MIT"

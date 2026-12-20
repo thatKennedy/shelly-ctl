@@ -38,11 +38,11 @@ Install the single global `shelly-ctl` command directly from a tagged release:
 
 ```bash
 # Workstation CLI + TUI (includes zero-dependency remote bridge client)
-uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
+uv tool install "shelly-ctl @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.2"
 
-# Bridge server (adds pure-Python paho-mqtt, starlette, uvicorn; zero compilers required)
-uv tool install --python 3.12 --only-binary :all: \
-  "shelly-ctl[bridge] @ git+https://github.com/thatKennedy/shelly-ctl@v0.2.1"
+# Bridge server (pure-Python paho-mqtt, starlette, uvicorn; GitHub Release wheel + --no-build requires no git or compilers)
+uv tool install --python 3.12 --no-build \
+  "shelly-ctl[bridge] @ https://github.com/thatKennedy/shelly-ctl/releases/download/v0.2.2/shelly_ctl-0.2.2-py3-none-any.whl"
 ```
 
 ### Contributors (Local Development)
@@ -182,7 +182,7 @@ uv run shelly-ctl contract remove-device contract.yaml desk-ht
 
 ### 9. Run & Manage the Headless MQTT Bridge (`bridge`)
 
-Install the optional `[bridge]` extras (`uv sync --extra bridge` locally, or `uv tool install --python 3.12 --only-binary :all: "shelly-ctl[bridge] @ ..."` on a server):
+Install the optional `[bridge]` extras (`uv sync --extra bridge` locally, or `uv tool install --python 3.12 --no-build "shelly-ctl[bridge] @ https://github.com/thatKennedy/shelly-ctl/releases/download/v0.2.2/shelly_ctl-0.2.2-py3-none-any.whl"` on a server):
 
 ```bash
 # Run headless BLE-to-MQTT bridge with embedded HTTP API (GitOps --read-only optional)

@@ -693,9 +693,13 @@ class BridgeRuntime:
 
     async def _run_ble_loop(self, stop_event: asyncio.Event) -> None:
         """Continuously scan for BTHome v2 advertisements until `stop_event` is set."""
+
+        def _on_advertisement(device: BLEDevice, advertisement_data: AdvertisementData) -> None:
+            self.handle_advertisement(device, advertisement_data)
+
         while not stop_event.is_set():
             try:
-                async with self._scanner_factory(detection_callback=self.handle_advertisement):
+                async with self._scanner_factory(detection_callback=_on_advertisement):
                     self._ble_scanning = True
                     log_event(
                         logger,

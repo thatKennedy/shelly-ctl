@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import datetime, timezone
+import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from bleak.backends.device import BLEDevice
-from bleak.backends.scanner import AdvertisementData
+from bleak.backends.scanner import AdvertisementData, BaseBleakScanner
 import pytest
 
 from shelly_ctl.bridge import (
@@ -468,5 +470,68 @@ async def test_bridge_runtime_async_run_lifecycle(tmp_path: Path) -> None:
     assert observed_healthy == [True]
     assert mqtt.connect_calls == 1
     assert mqtt.disconnect_calls == 1
+    assert len(mqtt.published) == 1
+    assert mqtt.published[0][0] == "home/sensors/desk-ht/state"
+
+
+async def test_ble_loop_callback_matches_bleak_two_param_contract(tmp_path: Path) -> None:
+    """BridgeRuntime._run_ble_loop must pass a strict 2-parameter callback to BleakScanner."""
+    contract_path = tmp_path / "contract.yaml"
+    save_contract(
+        BridgeContract(
+            mqtt=MqttContractConfig(topic_prefix="home/sensors", retain=False),
+            devices=(
+                DeviceEntry(alias="desk-ht", model="SBHT-103C", ble_mac="AA:BB:CC:DD:EE:01"),
+            ),
+        ),
+        contract_path,
+    )
+
+    mqtt = FakeMqttTransport(connected=True)
+    stop_event = asyncio.Event()
+    captured_callbacks: list[Callable[..., Any]] = []
+
+    class ValidatingScanner:
+        def __init__(self, *, detection_callback: Callable[[BLEDevice, AdvertisementData], None]) -> None:
+            captured_callbacks.append(detection_callback)
+            self._cb = detection_callback
+
+        async def __aenter__(self) -> ValidatingScanner:
+            dev, adv = _make_adv(
+                "DESK-UUID",
+                "SBHT-103C",
+                service_data={BTHOME_SERVICE_UUID: _bthome_payload(packet_id=9, temp_centi=2200)},
+                manufacturer_data=_shelly_mfg("AA:BB:CC:DD:EE:01"),
+            )
+            self._cb(dev, adv)
+            stop_event.set()
+            return self
+
+        async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            return None
+
+    runtime = BridgeRuntime(
+        contract_path,
+        mqtt_transport=mqtt,
+        scanner_factory=ValidatingScanner,
+    )
+
+    # Confirm raw handle_advertisement (which exposes keyword-only test params) fails bleak's check
+    stub_scanner = SimpleNamespace(_ad_callbacks={})
+    with pytest.raises(TypeError, match="2 parameters"):
+        BaseBleakScanner.register_detection_callback(stub_scanner, runtime.handle_advertisement)  # type: ignore[arg-type]
+
+    await runtime.run(stop_event=stop_event, install_signals=False)
+
+    assert len(captured_callbacks) == 1
+    cb = captured_callbacks[0]
+    assert len(inspect.signature(cb).parameters) == 2
+
+    # Must pass real bleak BaseBleakScanner.register_detection_callback validation
+    unregister = BaseBleakScanner.register_detection_callback(stub_scanner, cb)  # type: ignore[arg-type]
+    assert len(stub_scanner._ad_callbacks) == 1
+    unregister()
+    assert len(stub_scanner._ad_callbacks) == 0
+
     assert len(mqtt.published) == 1
     assert mqtt.published[0][0] == "home/sensors/desk-ht/state"
